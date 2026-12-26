@@ -6,6 +6,8 @@ import importlib.util
 import os
 from pathlib import Path
 
+from django.core.management.utils import get_random_secret_key
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -24,8 +26,6 @@ def _load_env_file(path: Path) -> None:
 
 
 _load_env_file(BASE_DIR / ".env")
-
-from django.core.management.utils import get_random_secret_key
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
@@ -109,6 +109,11 @@ else:
             "TIMEOUT": 300,
         }
     }
+
+CACHES["limits"] = {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "request-limits",
+}
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

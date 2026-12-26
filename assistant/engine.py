@@ -1,6 +1,6 @@
 """AI 智能问答：大模型自由问答 + 实时数据检索。
 
-配置 LLM_API_KEY 后由大模型（默认 DeepSeek）回答任何问题，并注入实时监测数据；
+确认额度并配置 LLM_API_KEY 后由大模型回答任何问题，并注入归档和模型估算数据；
 未配置时自动降级为本地规则引擎，离线也能回答常见问题。
 """
 
@@ -12,8 +12,15 @@ import re
 from django.core.cache import cache
 from django.utils import timezone
 
-from analytics.aqi import LEVELS, POLLUTANT_LABELS
-from analytics.services import city_ranking, correlation, data_quality, get_city, overview
+from analytics.aqi import LEVELS
+from analytics.services import (
+    city_ranking,
+    compare,
+    correlation,
+    data_quality,
+    get_city,
+    overview,
+)
 from assistant import llm
 from datahub.models import City, WeatherRecord
 from datahub.services.open_meteo import fetch_forecast_weather
@@ -22,8 +29,39 @@ from forecast import engine as forecast_engine
 logger = logging.getLogger(__name__)
 
 INTENT_KEYWORDS = {
-    "knowledge": ["是什么", "含义", "标准", "划分", "怎么分", "等级", "多少算", "什么意思", "政策", "法规", "新闻", "最新", "最近", "规定", "通知", "科普"],
-    "forecast": ["预测", "明天", "未来", "接下来", "后天", "明早", "晚间", "会变好", "会变差", "24小时", "48小时", "小时预测", "走势"],
+    "knowledge": [
+        "是什么",
+        "含义",
+        "标准",
+        "划分",
+        "怎么分",
+        "等级",
+        "多少算",
+        "什么意思",
+        "政策",
+        "法规",
+        "新闻",
+        "最新",
+        "最近",
+        "规定",
+        "通知",
+        "科普",
+    ],
+    "forecast": [
+        "预测",
+        "明天",
+        "未来",
+        "接下来",
+        "后天",
+        "明早",
+        "晚间",
+        "会变好",
+        "会变差",
+        "24小时",
+        "48小时",
+        "小时预测",
+        "走势",
+    ],
     "compare": ["排名", "对比", "哪个城市", "哪个地方", "最差", "最好", "比较", "排行"],
     "advice": ["建议", "防护", "口罩", "运动", "跑步", "出行", "户外", "要不要", "能出门", "注意"],
     "cause": ["为什么", "原因", "影响", "相关", "气象", "风", "湿度", "降雨", "扩散", "成因"],
@@ -62,14 +100,18 @@ def extract_cities(question: str, default: City) -> list[City]:
     matched = [name for name in names if name in question]
     cities = [get_city(name) for name in matched]
     if not cities:
-        province_hits = [city for city in City.objects.filter(is_active=True) if city.province and city.province[:2] in question]
+        province_hits = [
+            city
+            for city in City.objects.filter(is_active=True)
+            if city.province and city.province[:2] in question
+        ]
         cities = province_hits
     if not cities:
         cities = [default]
     return cities
 
 
-def answer(question: str, city_name: str | None = None, history: list[dict] | None = None) -> dict:
+def answer(question, city_name=None, history=None, *, audience="普通市民", stream=False):
     question = (question or "").strip()
     if not question:
         return {
@@ -80,9 +122,21 @@ def answer(question: str, city_name: str | None = None, history: list[dict] | No
 
     default_city = get_city(city_name)
     cities = extract_cities(question, default_city)
+    if not any(c.name in question for c in cities) and re.search(
+        r"^(那|再|它|这|换成|未来|明天|昨天)", question
+    ):
+        for msg in reversed(history or []):
+            if msg.get("role") == "user":
+                cities = extract_cities(msg["text"], default_city)
+                break
     city = cities[0]
     intent = detect_intent(question)
+    duration = re.search(r"(\d{1,3})\s*天", question)
+    if duration or len(cities) > 1 and any(x in question for x in ("对比", "比较", "趋势")):
+        intent = "compare"
 
+    if "明天" in question and intent == "advice":
+        intent = "forecast"
     rank_text, rank_chart = "", None
     if any(word in question for word in TEMP_RANK_HINTS):
         rank_text, rank_chart = _temperature_rank_answer(question)
@@ -102,7 +156,30 @@ def answer(question: str, city_name: str | None = None, history: list[dict] | No
         elif intent == "knowledge":
             text, chart = _knowledge_answer()
         elif intent == "compare":
-            text, chart = _compare_answer(cities)
+            if duration or len(cities) > 1:
+                days = max(1, min(int(duration[1]), 90)) if duration else 7
+                key = (
+                    "pm2_5"
+                    if "pm2.5" in question.lower()
+                    else ("pm10" if "pm10" in question.lower() else "aqi")
+                )
+                series = compare([c.name for c in cities[:6]], days * 24)["series"]
+                if not series:
+                    raise ValueError("选中城市无可用数据")
+                times = sorted(set(t for item in series for t in item["times"]))
+                chart = {"type": "trend", "times": times, "series": []}
+                lines = [f"**近 {days} 天 {key.upper().replace('_', '.')} 对比**（有效小时均值）"]
+                for item in series:
+                    mapping = dict(zip(item["times"], item[key]))
+                    values = [v for v in mapping.values() if v is not None]
+                    if not values:
+                        continue
+                    lines.append(f"- {item['city']}：{sum(values) / len(values):.1f}（{len(values)} 小时）")
+                    chart["series"].append({"name": item["city"], "data": [mapping.get(t) for t in times]})
+                lines.append(f"截至 {times[-1]}，归档与模型估算。")
+                text = "\n".join(lines)
+            else:
+                text, chart = _compare_answer(cities)
         elif intent == "forecast":
             text, chart = _forecast_answer(city)
         elif intent == "advice":
@@ -115,31 +192,45 @@ def answer(question: str, city_name: str | None = None, history: list[dict] | No
             text, chart = _status_answer(city)
         else:
             text, chart = _status_answer(city)
+        if intent in {"forecast", "advice"}:
+            group = "关注老人" if "老人" in question else "关注儿童" if "儿童" in question else audience
+            if group != "普通市民":
+                text += f"\n**{group}**：请关注空气质量等级变化，污染时优先减少长时间、高强度户外活动。"
         if intent in {"knowledge", "general"}:
             # 通用知识/闲聊类问题不附带监测趋势图，避免答非所问
             chart = None
         if chart and not rank_text and _weather_only(question):
             # 纯天气咨询（防晒、带伞、气温）不附带 AQI 趋势图
             chart = None
-    except Exception as exc:
+    except Exception:
         logger.exception("智能问答处理失败")
         return {
-            "answer": f"暂时无法回答该问题（{exc}）。你可以先点击右上角「同步数据」更新监测数据后再试。",
+            "answer": "暂无可用数据，请检查城市和数据更新时间。",
             "intent": intent,
             "suggestions": SUGGESTIONS["general"],
             "chart": None,
         }
 
-    if llm.is_configured():
-        # 通用知识类问题不注入监测数据，避免模型把所有回答都往实时数字上靠
-        if unmatched:
-            context = (
-                f"用户询问的地点「{unmatched}」不在本站监测库中。请通过联网搜索获取该地点的"
-                "空气质量与天气信息，并在回答开头注明数据来源和时间；如果检索不到可靠数据，"
-                "请直接说明没有找到，不要编造数值。"
-            )
-        elif intent in {"knowledge", "general"}:
-            # 通用知识类问题不注入监测数据，避免模型把所有回答都往实时数字上靠
+    if _weather_only(question) and not unmatched and not rank_text:
+        text = _weather_forecast_text(city, question) or _status_answer(city)[0]
+        chart = None
+    if unmatched:
+        text = f"暂时无法核实「{unmatched}」的数据，请选择已接入的城市。"
+    if llm.is_configured() and stream and not unmatched:
+        context = text if intent not in {"knowledge", "general"} else ""
+        if _weather_only(question):
+            context = text
+        return {
+            "answer": text,
+            "intent": intent,
+            "city": city.name,
+            "chart": chart,
+            "suggestions": SUGGESTIONS.get(intent, []),
+            "engine": llm.model_name(),
+            "prompt": _messages(question, context, history or []),
+        }
+    if llm.is_configured() and not unmatched:
+        if intent in {"knowledge", "general"}:
             context = ""
         else:
             context = _data_context(city, cities, intent, text, question)
@@ -156,12 +247,12 @@ def answer(question: str, city_name: str | None = None, history: list[dict] | No
                 "city": city.name,
                 "chart": chart,
                 "suggestions": SUGGESTIONS.get(intent, SUGGESTIONS["general"]),
-                "engine": f"{llm.model_name()} 大模型" + ("（联网检索）" if unmatched else ""),
+                "engine": f"{llm.model_name()} 大模型",
             }
         engine = "本地规则引擎（大模型调用失败）"
-        text = f"【提示】大模型调用失败：{error}\n\n以下为本地数据引擎的回答：\n{text}"
+        text = f"在线模型暂不可用，以下为本地数据引擎的回答：\n{text}"
     else:
-        engine = "本地规则引擎（未配置大模型 Key）"
+        engine = "本地数据引擎"
 
     return {
         "answer": text,
@@ -184,13 +275,15 @@ def _status_answer(city: City) -> tuple[str, dict | None]:
     trend_word = "上升" if current["delta"] > 3 else ("下降" if current["delta"] < -3 else "基本持平")
 
     lines = [
-        f"{city.name}当前（{current['time']}）AQI 为 {current['aqi']}，空气质量等级为「{current['level']}」，首要污染物为 {current['primary_pollutant']}。",
+        f"{city.name}数据截至（{current['time']}）AQI 为 {current['aqi']}，空气质量等级为「{current['level']}」，首要污染物为 {current['primary_pollutant']}。",
         f"与 24 小时前相比 AQI {trend_word} {abs(current['delta'])}，近 24 小时平均 AQI {summary['avg_aqi']}，波动区间 {summary['min_aqi']}~{summary['max_aqi']}。",
     ]
     if data["current"]["delta"] is None:
         lines[1] = "缺少昨天同时刻记录，无法比较。"
     if worst:
-        lines.append(f"六项污染物中 {worst['name']} 占标率最高（{worst['ratio']}%，浓度 {worst['value']} {worst['unit']}）。")
+        lines.append(
+            f"六项污染物中 {worst['name']} 占标率最高（{worst['ratio']}%，浓度 {worst['value']} {worst['unit']}）。"
+        )
     weather = data.get("weather") or {}
     if weather:
         lines.append(
@@ -220,6 +313,20 @@ def _forecast_answer(city: City) -> tuple[str, dict | None]:
         f"预测模型为{model['algorithm']}，平均绝对误差 MAE={model['mae']}，"
         f"相比持续性基线误差降低 {model['improvement']}%，训练样本 {model['samples']} 条。"
     )
+    text = f"以 {result['origin']} 为起点。" + text
+    if result["stale"]:
+        text = "数据已过时，仅作历史演示。" + text
+    elif not model.get("id"):
+        text = text.split("，平均绝对误差")[0] + "。缺少模型或近期输入，本次沿用当前值。"
+    elif model["improvement"] == "—" or model["improvement"] <= 0:
+        text += " 该方法在测试中未优于持续性基线，暂不推荐具体时段。"
+    else:
+        hours = [
+            (x, t) for t, x in zip(forecast_data["times"], forecast_data["aqi"]) if 7 <= int(t[6:8]) <= 20
+        ]
+        if len(set(x for x, t in hours)) > 1:
+            x, t = min(hours)
+            text += f"\n预测较低的日间时段为 {t}（AQI {x}），仅作出行参考。"
     return text, {
         "type": "forecast",
         "actual": result["actual"],
@@ -232,7 +339,8 @@ def _compare_answer(cities: list[City]) -> tuple[str, dict | None]:
         data = [overview(city, 24) for city in cities]
         data.sort(key=lambda item: item["current"]["aqi"])
         parts = [
-            f"{item['city']['name']} AQI {item['current']['aqi']}（{item['current']['level']}）" for item in data
+            f"{item['city']['name']} AQI {item['current']['aqi']}（{item['current']['level']}）"
+            for item in data
         ]
         best, worst = data[0], data[-1]
         text = (
@@ -258,7 +366,9 @@ def _compare_answer(cities: list[City]) -> tuple[str, dict | None]:
         lines += [f"{index}. {item['city']} AQI {item['aqi']}（{item['level']}）" for index, item in shown]
         if len(ranking) > 12:
             lines.append("（此处展示最好 8 个与最差 4 个，完整排名见总览大屏）")
-        lines.append(f"空气质量最好的是 {best['city']}（AQI {best['aqi']}），最差的是 {worst['city']}（AQI {worst['aqi']}）。")
+        lines.append(
+            f"空气质量最好的是 {best['city']}（AQI {best['aqi']}），最差的是 {worst['city']}（AQI {worst['aqi']}）。"
+        )
         text = "\n".join(lines)
         chart = {
             "type": "bar",
@@ -298,15 +408,19 @@ def _cause_answer(city: City) -> tuple[str, dict | None]:
             f"当前风速 {weather.get('wind_speed')} m/s、湿度 {weather.get('humidity')}%，"
             f"{'有利于污染物扩散' if (weather.get('wind_speed') or 0) >= 3 else '风速较小，污染物易累积'}。"
         )
-    lines.append("污染物浓度还受机动车排放、工业排放、区域传输和边界层高度等因素影响，相关性仅反映统计规律。")
+    lines.append(
+        "污染物浓度还受机动车排放、工业排放、区域传输和边界层高度等因素影响，相关性仅反映统计规律。"
+    )
     return "\n".join(lines), {"type": "correlation", "labels": result["labels"], "values": result["values"]}
 
 
 def _knowledge_answer() -> tuple[str, dict | None]:
-    lines = ["AQI（空气质量指数）按 HJ 633-2012 将空气污染程度划分为六级："]
+    lines = ["AQI（空气质量指数）按 HJ 633—2026 将空气污染程度划分为六级："]
     for low, high, name, _color, advice in LEVELS:
-        lines.append(f"- {low}~{high}：{name}。{advice}。")
-    lines.append("AQI 由 PM2.5、PM10、O₃、NO₂、SO₂、CO 六项污染物的 IAQI 取最大值得到，AQI 大于 50 时最高的污染物即首要污染物。")
+        lines.append(f"- {max(1, low)}~{high}：{name}。{advice}。")
+    lines.append(
+        "AQI 由 PM2.5、PM10、O₃、NO₂、SO₂、CO 六项污染物的 IAQI 取最大值得到，AQI 大于 50 时最高的污染物即首要污染物。"
+    )
     return "\n".join(lines), None
 
 
@@ -323,37 +437,97 @@ def _data_answer(city: City) -> tuple[str, dict | None]:
 
 
 SYSTEM_PROMPT = (
-    "你是 AirScope 城市空气质量智能助手，一个可以回答任何问题的中文 AI 助手。\n"
+    "你是 晴知 城市空气质量智能助手，一个可以回答任何问题的中文 AI 助手。\n"
     "回答规则：\n"
     "1. 只要【实时数据】中能找到答案（空气质量、污染物、气象、城市排名、趋势、健康建议），"
     "必须严格依据其中的数字回答，不要编造或改动数据。\n"
     "2. 数据中没有覆盖的内容（其他城市、污染成因原理、政策法规、生活常识、闲聊等），"
     "用你的通用知识自然回答；若涉及某城市但数据里没有，明确说明「该城市尚未接入监测库，"
     "可在顶栏「添加地点」后查询」。\n"
-    "3. 回答简洁专业，中文输出，可用短段落或 2-4 条要点，不使用 Markdown 加粗、表格、代码块和 emoji 符号。\n"
+    "3. 回答简洁专业，中文输出，可用短段落或 2-4 条要点，可使用 Markdown 加粗和列表。\n"
     "4. 不要提及「实时数据」「系统检索结论」等内部结构；如果本次没有提供数据，"
     "就完全不要提数据，直接回答。\n"
-    "5. 政策、新闻、时效性问题可依据联网检索结果回答，并简要说明信息时间。"
+    "5. 未开启联网搜索，不得声称已查询网络。"
 )
 
 
 WEATHER_CODE_TEXT = {
-    0: "晴", 1: "晴间多云", 2: "多云", 3: "阴",
-    45: "雾", 48: "雾凇",
-    51: "毛毛雨", 53: "毛毛雨", 55: "毛毛雨", 56: "冻毛毛雨", 57: "冻毛毛雨",
-    61: "小雨", 63: "中雨", 65: "大雨", 66: "冻雨", 67: "冻雨",
-    71: "小雪", 73: "中雪", 75: "大雪", 77: "米雪",
-    80: "阵雨", 81: "阵雨", 82: "强阵雨", 85: "阵雪", 86: "阵雪",
-    95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "雷阵雨伴冰雹",
+    0: "晴",
+    1: "晴间多云",
+    2: "多云",
+    3: "阴",
+    45: "雾",
+    48: "雾凇",
+    51: "毛毛雨",
+    53: "毛毛雨",
+    55: "毛毛雨",
+    56: "冻毛毛雨",
+    57: "冻毛毛雨",
+    61: "小雨",
+    63: "中雨",
+    65: "大雨",
+    66: "冻雨",
+    67: "冻雨",
+    71: "小雪",
+    73: "中雪",
+    75: "大雪",
+    77: "米雪",
+    80: "阵雨",
+    81: "阵雨",
+    82: "强阵雨",
+    85: "阵雪",
+    86: "阵雪",
+    95: "雷阵雨",
+    96: "雷阵雨伴冰雹",
+    99: "雷阵雨伴冰雹",
 }
 
 FORECAST_HINTS = (
-    "明天", "后天", "未来", "预报", "天气", "气温", "降雨", "下雨", "降水",
-    "紫外", "伞", "穿", "出行", "旅游", "跑步", "运动", "洗车", "周末", "晾",
+    "明天",
+    "后天",
+    "未来",
+    "预报",
+    "天气",
+    "气温",
+    "降雨",
+    "下雨",
+    "降水",
+    "紫外",
+    "伞",
+    "穿",
+    "出行",
+    "旅游",
+    "跑步",
+    "运动",
+    "洗车",
+    "周末",
+    "晾",
 )
 
 # 问题只关注天气与生活建议、不涉及空气质量时，不附带 AQI 趋势图
-WEATHER_FOCUS = ("天气", "气温", "温度", "防晒", "紫外", "下雨", "降雨", "降水", "下雪", "带伞", "冷不冷", "热不热", "冷", "热", "温度", "暖和", "凉", "寒", "低温", "高温", "体感")
+WEATHER_FOCUS = (
+    "天气",
+    "气温",
+    "温度",
+    "防晒",
+    "紫外",
+    "下雨",
+    "降雨",
+    "降水",
+    "下雪",
+    "带伞",
+    "冷不冷",
+    "热不热",
+    "冷",
+    "热",
+    "温度",
+    "暖和",
+    "凉",
+    "寒",
+    "低温",
+    "高温",
+    "体感",
+)
 AIR_FOCUS = ("空气", "AQI", "aqi", "污染", "雾霾", "PM2.5", "pm2.5", "PM10", "pm10")
 
 
@@ -365,36 +539,75 @@ def _weather_only(question: str) -> bool:
 
 PLACE_PATTERN = re.compile(r"([\u4e00-\u9fa5]{1,6}?)(?:市|县|区|镇|乡|旗|盟|州)")
 PLACE_STOPWORDS = {
-    "市", "区", "县", "城", "镇", "这", "那", "哪", "该", "本", "全", "地", "园", "矿", "社",
-    "这个", "那个", "哪个", "每个", "整个", "全市", "全区", "全县", "本市", "该市", "该县",
-    "该区", "城区", "郊区", "山区", "市区", "山区",
+    "市",
+    "区",
+    "县",
+    "城",
+    "镇",
+    "这",
+    "那",
+    "哪",
+    "该",
+    "本",
+    "全",
+    "地",
+    "园",
+    "矿",
+    "社",
+    "这个",
+    "那个",
+    "哪个",
+    "每个",
+    "整个",
+    "全市",
+    "全区",
+    "全县",
+    "本市",
+    "该市",
+    "该县",
+    "该区",
+    "城区",
+    "郊区",
+    "山区",
+    "市区",
+    "山区",
 }
 
 
-TEMP_RANK_HINTS = ("最冷", "最热", "气温最高", "气温最低", "温度最高", "温度最低", "哪里冷", "哪里热", "最凉", "最暖和")
+TEMP_RANK_HINTS = (
+    "最冷",
+    "最热",
+    "气温最高",
+    "气温最低",
+    "温度最高",
+    "温度最低",
+    "哪里冷",
+    "哪里热",
+    "最凉",
+    "最暖和",
+)
 
 
 def _temperature_rank_answer(question: str) -> tuple[str, dict | None]:
-    """全国气温排行（基于本地 51 城最新气象观测）。"""
+    """同一时刻的气温排行。"""
     cold = any(word in question for word in ("最冷", "最低", "最凉", "哪里冷"))
-    rows = []
-    for city in City.objects.all():
-        record = (
-            WeatherRecord.objects.filter(city=city, temperature__isnull=False)
-            .order_by("-timestamp")
-            .first()
-        )
-        if record is not None:
-            rows.append((city.name, round(record.temperature, 1), record.timestamp))
+    records = WeatherRecord.objects.filter(
+        source="open-meteo", city__is_active=True, temperature__isnull=False
+    )
+    stamp = records.order_by("-timestamp").values_list("timestamp", flat=True).first()
+    rows = [
+        (name, round(temp, 1), stamp)
+        for name, temp in records.filter(timestamp=stamp).values_list("city__name", "temperature")
+    ]
     if not rows:
-        return "暂无气象监测数据，请先点击「同步数据」更新后再试。", None
+        return "暂无气象数据，请等待数据更新。", None
     rows.sort(key=lambda item: item[1], reverse=not cold)
     top = rows[:8]
     label = "最低" if cold else "最高"
     lines = [f"全国 {len(rows)} 个监测城市当前气温{label}的 8 个城市："]
     lines += [f"- {name}：{temp}℃" for name, temp, _ in top]
     latest = timezone.localtime(top[0][2]).strftime("%Y-%m-%d %H:%M")
-    lines.append(f"数据时间：{latest}（各城市最新一次观测）")
+    lines.append(f"数据时间：{latest}（同一时次估算）")
     chart = {"type": "bar", "names": [item[0] for item in top], "values": [item[1] for item in top]}
     return "\n".join(lines), chart
 
@@ -470,7 +683,9 @@ def _data_context(city: City, cities: list[City], intent: str, draft: str, quest
     )
     ranking = data.get("ranking") or []
     ranking_text = "、".join(f"{item['city']} {item['aqi']}" for item in ranking[:10])
-    worst_text = "、".join(f"{item['city']} {item['aqi']}" for item in ranking[-5:]) if len(ranking) > 10 else ""
+    worst_text = (
+        "、".join(f"{item['city']} {item['aqi']}" for item in ranking[-5:]) if len(ranking) > 10 else ""
+    )
 
     mentioned = "、".join(item.name for item in cities)
     now = timezone.localtime()
@@ -479,7 +694,7 @@ def _data_context(city: City, cities: list[City], intent: str, draft: str, quest
         f"当前城市：{city.name}（{city.province or '中国'}），数据最新监测时间 {current['time']}；"
         "若数据时间早于当前时间，说明数据尚未同步，回答涉及“今天/明天”时必须先说明数据截止时间",
         f"实时 AQI：{current['aqi']}（{current['level']}），首要污染物：{current['primary_pollutant']}，"
-        f"较 24 小时前变化：{current['delta']:+d}",
+        f"较 24 小时前变化：{current['delta']}",
         f"六项污染物：{pollutants}",
         f"气象条件：{weather_text}",
         f"近 24 小时：AQI 均值 {summary['avg_aqi']}，最高 {summary['max_aqi']}，最低 {summary['min_aqi']}，"
@@ -490,7 +705,7 @@ def _data_context(city: City, cities: list[City], intent: str, draft: str, quest
     if mentioned:
         lines.append(f"用户本次提到的城市：{mentioned}")
     if intent == "forecast":
-        lines.append("用户关注未来趋势，系统已基于 GBDT 多步模型生成预测结论。")
+        lines.append("预测来源和测试表现见系统检索结论。")
     forecast_text = _weather_forecast_text(city, question)
     if forecast_text:
         lines.append(forecast_text)
@@ -498,7 +713,7 @@ def _data_context(city: City, cities: list[City], intent: str, draft: str, quest
     return "\n".join(lines)
 
 
-def _llm_answer(question: str, context: str, history: list[dict], search: bool = False) -> tuple[str, str]:
+def _messages(question, context, history):
     """调用大模型自由回答，返回 (回答, 错误原因)；失败时回答为空串由调用方回退。"""
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     for item in (history or [])[-8:]:
@@ -509,8 +724,12 @@ def _llm_answer(question: str, context: str, history: list[dict], search: bool =
         messages.append({"role": role, "content": text[:600]})
     prompt = f"【实时数据】\n{context}\n\n【用户问题】\n{question}" if context else question
     messages.append({"role": "user", "content": prompt})
+    return messages
+
+
+def _llm_answer(question, context, history, search=False):
     try:
-        return llm.chat(messages, search=search), ""
+        return llm.chat(_messages(question, context, history), search=search), ""
     except llm.LLMError as exc:
         logger.warning("大模型回答失败，回退本地规则引擎：%s", exc)
         return "", str(exc)

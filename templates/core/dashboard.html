@@ -21,7 +21,7 @@
   <section class="card plan col-4">
     <div class="card-head"><div class="card-title">出行参考</div><a class="card-tag" href="/account/">{{ group }} ↗</a></div>
     <h2>{{ recommendation }}</h2>
-    <p>{{ d.current.advice }}。{{ extra }}</p>
+    <p>{{ stale ? "以最近一次数据为参考，出行前请查看最新发布的信息。" : d.current.advice + "。" + extra }}</p>
     <div v-if="best" class="window"><span>预测较低时段</span><strong>{{ best }}</strong></div>
     <div class="window" v-else>{{ reason }}</div>
     <a href="/assistant/" class="text-link">向智能助手提问　→</a>

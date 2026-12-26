@@ -31,7 +31,8 @@ class APISmokeTest(TestCase):
                 air_rows.append(
                     AirQualityRecord(
                         city=city,
-                        timestamp=stamp, source="open-meteo",
+                        timestamp=stamp,
+                        source="open-meteo",
                         pm2_5=pm2_5,
                         pm10=pm2_5 * 2,
                         o3=60.0,
@@ -46,7 +47,8 @@ class APISmokeTest(TestCase):
                 weather_rows.append(
                     WeatherRecord(
                         city=city,
-                        timestamp=stamp, source="open-meteo",
+                        timestamp=stamp,
+                        source="open-meteo",
                         temperature=18.0 + index % 8,
                         humidity=50.0 + index % 20,
                         pressure=1008.0,
@@ -107,17 +109,13 @@ class APISmokeTest(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_records_api(self):
-        payload = self.client.get(
-            "/api/records/", {"city": "测试市", "page": 1, "page_size": 10}
-        ).json()
+        payload = self.client.get("/api/records/", {"city": "测试市", "page": 1, "page_size": 10}).json()
         self.assertEqual(payload["total"], 96)
         self.assertEqual(len(payload["rows"]), 10)
         self.assertIn("temperature", payload["rows"][0])
 
     def test_records_level_filter(self):
-        payload = self.client.get(
-            "/api/records/", {"city": "测试市", "level": "良", "page_size": 5}
-        ).json()
+        payload = self.client.get("/api/records/", {"city": "测试市", "level": "良", "page_size": 5}).json()
         self.assertTrue(all(row["level"] == "良" for row in payload["rows"]))
 
     def test_sync_logs_api(self):
@@ -127,7 +125,9 @@ class APISmokeTest(TestCase):
 
     def test_assistant_api(self):
         response = self.client.post(
-            "/api/assistant/", {"question": "测试市现在空气质量怎么样？", "city": "测试市"}, content_type="application/json"
+            "/api/assistant/",
+            {"question": "测试市现在空气质量怎么样？", "city": "测试市"},
+            content_type="application/json",
         )
         self.assertEqual(response.status_code, 200)
         payload = response.json()
@@ -137,3 +137,72 @@ class APISmokeTest(TestCase):
     def test_assistant_empty_question(self):
         response = self.client.post("/api/assistant/", {"question": " "}, content_type="application/json")
         self.assertEqual(response.status_code, 400)
+
+    def test_new_pages_and_time_windows(self):
+        for url in ["/screen/", "/map/", "/account/", "/account/?register=1"]:
+            self.assertEqual(self.client.get(url).status_code, 200)
+        data = self.client.get("/api/analysis/quality/", {"city": "测试市", "days": 1}).json()
+        self.assertEqual(data["air_records"], 24)
+        self.assertEqual(data["completeness"], 100)
+        self.assertEqual(self.client.get("/api/cities/").json()["ranking"][0]["count"], 24)
+
+    def test_guests_cannot_mutate_data(self):
+        for path in ["cities/remove", "places/adopt", "sync", "forecast", "preferences"]:
+            res = self.client.post(f"/api/{path}/", {"city": "测试市"}, content_type="application/json")
+            self.assertEqual(res.status_code, 403)
+        self.assertTrue(City.objects.get(name="测试市").is_active)
+
+    def test_profile_isolation_and_thresholds(self):
+        from django.contrib.auth import get_user_model
+
+        from core.models import Profile
+
+        self.client.post(
+            "/account/",
+            {
+                "action": "register",
+                "username": "demo",
+                "password1": "Course.Pass753!",
+                "password2": "Course.Pass753!",
+            },
+        )
+        self.client.post(
+            "/account/",
+            {
+                "action": "save",
+                "threshold": 1,
+                "home": "测试市",
+                "audience": "关注老人",
+                "favorites": ["对照市"],
+            },
+        )
+        self.client.post("/api/preferences/", {"city": "测试市"}, content_type="application/json")
+        self.client.post(
+            "/api/preferences/",
+            {"chats": [{"messages": [{"text": "hi"}]}]},
+            content_type="application/json",
+        )
+        p = Profile.objects.get()
+        self.assertTrue(p.messages)
+        self.assertEqual(p.audience, "关注老人")
+        self.assertEqual(p.recent, ["测试市"])
+        self.assertTrue(p.chats)
+        self.client.force_login(get_user_model().objects.create_user("other"))
+        self.assertEqual(self.client.get("/api/preferences/").json()["chats"], [])
+        self.assertNotContains(self.client.get("/account/"), "达到你的提醒值")
+
+    def test_natural_language_chart(self):
+        data = self.client.post(
+            "/api/assistant/",
+            {"question": "对比测试市和对照市近2天的空气质量"},
+            content_type="application/json",
+        ).json()
+        self.assertEqual(len(data["chart"]["series"]), 2)
+        self.assertEqual(len(data["chart"]["times"]), 48)
+
+    def test_cold_prediction_does_not_train(self):
+        from forecast.models import ForecastModel
+
+        data = self.client.get("/api/forecast/", {"city": "测试市"}).json()
+        self.assertEqual(data["model"]["algorithm"], "持续性基线")
+        self.assertFalse(ForecastModel.objects.exists())

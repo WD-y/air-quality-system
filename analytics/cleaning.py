@@ -9,7 +9,15 @@ import numpy as np
 import pandas as pd
 
 AIR_NUMERIC = ["pm2_5", "pm10", "o3", "no2", "so2", "co"]
-WEATHER_NUMERIC = ["temperature", "humidity", "pressure", "wind_speed", "wind_direction", "precipitation", "boundary_layer_height"]
+WEATHER_NUMERIC = [
+    "temperature",
+    "humidity",
+    "pressure",
+    "wind_speed",
+    "wind_direction",
+    "precipitation",
+    "boundary_layer_height",
+]
 
 # 物理合理区间，超出视为异常
 VALID_RANGES = {
@@ -36,7 +44,8 @@ def _prepare_frame(rows: list[dict], numeric_columns: list[str]) -> tuple[pd.Dat
         return frame, stats
 
     frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=False)
-    frame["timestamp"] = frame["timestamp"].dt.tz_localize(None)
+    if frame["timestamp"].dt.tz is not None:
+        frame["timestamp"] = frame["timestamp"].dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
     before = len(frame)
     frame = frame.drop_duplicates(subset="timestamp").sort_values("timestamp").reset_index(drop=True)
     stats["duplicates"] = before - len(frame)

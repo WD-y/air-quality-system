@@ -11,7 +11,7 @@ Vue.createApp({
     stale(){return Date.now()-Date.parse(this.d.updated_at.replace(" ","T")+":00+08:00")>7200000},
     extra(){return this.group!=="普通市民"?"请关注敏感人群对空气变化的反应。":"关注沿途空气变化，及时调整计划。"},
     best(){
-      if(!this.f||this.f.stale||!this.f.model.id) return "";
+      if(!this.f||this.f.stale||!this.f.model.id||this.f.model.improvement<=0) return "";
       const src=this.f.forecast;
       const entries=src.times.map((t,i)=>[t,src.aqi[i]]).filter(([t])=>+t.slice(6,8)>=7&&+t.slice(6,8)<=20);
       if(!entries.length || Math.max(...entries.map(e=>e[1]))===Math.min(...entries.map(e=>e[1])))return "";
@@ -39,7 +39,7 @@ Vue.createApp({
         const result=await AirApp.api("/api/forecast/",{city});
         if(this.city!==city)return;
         this.f=result;
-        this.reason=result.stale?"数据较旧，暂停出行时段推荐":"预测变化不明显，暂无优选时段";
+        this.reason=result.stale?"数据较旧，暂停出行时段推荐":!result.model.id?"使用基线，暂无优选时段":result.model.improvement<=0?"预测未优于基线，暂无优选时段":"预测变化不明显，暂无优选时段";
         this.$nextTick(this.draw);
       } catch(e){this.reason=e.message}
     },

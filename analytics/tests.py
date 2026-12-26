@@ -109,3 +109,12 @@ class CleaningTest(SimpleTestCase):
         self.assertIn("wind_dir_cos", frame.columns)
         self.assertAlmostEqual(float(frame["wind_dir_sin"].iloc[1]), 1.0, places=6)
         self.assertAlmostEqual(float(frame["wind_dir_cos"].iloc[1]), 0.0, places=6)
+
+
+class HourlyStandardTests(SimpleTestCase):
+    def test_hourly_breakpoints_and_ties(self):
+        for name, limit in {"pm10": 120, "pm2_5": 60, "o3": 200, "so2": 500, "no2": 200, "co": 10}.items():
+            self.assertEqual(iaqi(limit, name), 100)
+        self.assertEqual(iaqi(36, "pm2_5"), 52)
+        self.assertEqual(iaqi(850, "so2"), 200)
+        self.assertEqual(compute_aqi({"pm2_5": 60, "pm10": 120})["primary_pollutant"], "PM2.5、PM10")

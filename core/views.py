@@ -22,4 +22,4 @@ def assistant_page(request):
 
 
 def map_page(request, screen=False):
-    return render(request, "core/map.html", {"active": "screen" if screen else "map", "screen":screen})
+    return render(request, "core/map.html", {"active": "screen" if screen else "map", "screen": screen})

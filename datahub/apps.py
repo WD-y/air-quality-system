@@ -26,29 +26,44 @@ class DatahubConfig(AppConfig):
         threading.Thread(target=self._auto_sync_loop, args=(minutes,), daemon=True).start()
 
     def _auto_sync_loop(self, minutes):
-        from django.core.cache import cache
+        import logging
+        from datetime import timedelta
 
+        from django.db.models import Max
+        from django.utils import timezone
+
+        from datahub.models import City, SyncLog
         from datahub.services.importer import import_all
+        from datahub.services.public_data import import_day
 
-        # 启动后先补一次，避免重启后长时间停留在旧数据上
         time.sleep(90)
         while True:
             try:
-                # 增量同步不生成模拟数据：网络失败时保留已有真实数据，避免被覆盖
-                from datahub.models import SyncLog
-                from datahub.services.public_data import import_day
-                from datetime import timedelta
-                from django.utils import timezone
-
                 day = timezone.localdate() - timedelta(days=1)
-                if not SyncLog.objects.filter(source="archive", status="success", message__startswith=str(day)).exists():
+                if not SyncLog.objects.filter(
+                    source="archive", status="success", message__startswith=str(day)
+                ).exists():
                     try:
                         import_day(day)
                     except Exception as exc:
                         SyncLog.objects.create(source="archive", status="failed", message=str(exc)[:180])
-                import_all(days=2, workers=2, city_names=["北京","上海","广州","深圳","成都","武汉","杭州","长沙","怀化","宜宾"])
-                cache.clear()
+                # 分批更新最久未同步的城市，避免开发服务器每次重启都重采全国。
+                from django.db.models import Q
+
+                hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+                cities = (
+                    City.objects.filter(is_active=True)
+                    .annotate(
+                        latest=Max(
+                            "weather_records__timestamp", filter=Q(weather_records__source="open-meteo")
+                        )
+                    )
+                    .filter(Q(latest__isnull=True) | Q(latest__lt=hour))
+                    .order_by("latest", "id")
+                )
+                names = list(cities.values_list("name", flat=True)[:100])
+                if names:
+                    import_all(days=2, workers=3, city_names=names)
             except Exception:
-                import logging
                 logging.getLogger(__name__).exception("自动同步未完成")
             time.sleep(minutes * 60)

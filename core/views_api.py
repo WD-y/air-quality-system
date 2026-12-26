@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework.permissions import IsAdminUser
 from rest_framework import status
+from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -21,10 +21,8 @@ from analytics.services import (
     scatter,
 )
 from assistant.engine import answer as assistant_answer
-from datahub.models import AirQualityRecord, City, SyncLog, WeatherRecord
-from datahub.services import geocode
-from datahub.services import jobs
-from datahub.models import Bulletin
+from datahub.models import AirQualityRecord, Bulletin, City, SyncLog, WeatherRecord
+from datahub.services import geocode, jobs
 from forecast import engine as forecast_engine
 from forecast.models import ForecastModel
 
@@ -62,7 +60,14 @@ class BaseAPIView(APIView):
 class CitiesView(BaseAPIView):
     def get(self, request):
         cities = [city_payload(city) for city in City.objects.filter(is_active=True)]
-        return Response({"cities": cities, "ranking": city_ranking(offset=max(0,min(30,_as_int(request.query_params.get("offset"),0))))})
+        return Response(
+            {
+                "cities": cities,
+                "ranking": city_ranking(
+                    offset=max(0, min(30, _as_int(request.query_params.get("offset"), 0)))
+                ),
+            }
+        )
 
 
 class OverviewView(BaseAPIView):
@@ -84,7 +89,7 @@ class CompareView(BaseAPIView):
 class AnalysisView(BaseAPIView):
     def get(self, request, kind):
         city = get_city(request.query_params.get("city"))
-        days = max(1,min(_as_int(request.query_params.get("days"), 30), 90))
+        days = max(1, min(_as_int(request.query_params.get("days"), 30), 90))
         if kind == "correlation":
             return Response(correlation(city, days))
         if kind == "pattern":
@@ -127,22 +132,51 @@ class ForecastView(BaseAPIView):
 class ForecastHistoryView(BaseAPIView):
     def get(self, request):
         city = get_city(request.query_params.get("city"))
-        rows = list(ForecastModel.objects.filter(city=city, artifact__startswith="v2_").order_by("-trained_at")[:12].values(
-            "id", "algorithm", "horizon", "trained_at", "mae", "rmse", "r2", "baseline_mae", "samples", "is_active", "duration_ms"
-        ))
+        rows = list(
+            ForecastModel.objects.filter(city=city, artifact__startswith="v2_")
+            .order_by("-trained_at")[:12]
+            .values(
+                "id",
+                "algorithm",
+                "horizon",
+                "trained_at",
+                "mae",
+                "rmse",
+                "r2",
+                "baseline_mae",
+                "samples",
+                "is_active",
+                "duration_ms",
+            )
+        )
         for row in rows:
             row["trained_at"] = _local_time(row["trained_at"])
             row["duration"] = _fmt_ms(row.get("duration_ms") or 0)
         from datetime import timedelta
+
         from forecast.models import Prediction
+
         checks = []
         for run in Prediction.objects.filter(city=city).order_by("-origin")[:12]:
-            actuals = AirQualityRecord.objects.filter(city=city, source="archive", timestamp__gt=run.origin,
-                timestamp__lte=run.origin+timedelta(hours=24)).values_list("timestamp","aqi")
-            errors = [abs(run.values[int((ts-run.origin).total_seconds()/3600)-1]-v) for ts,v in actuals]
+            actuals = AirQualityRecord.objects.filter(
+                city=city,
+                source="archive",
+                timestamp__gt=run.origin,
+                timestamp__lte=run.origin + timedelta(hours=24),
+            ).values_list("timestamp", "aqi")
+            errors = [
+                abs(run.values[int((ts - run.origin).total_seconds() / 3600) - 1] - v) for ts, v in actuals
+            ]
             if errors:
-                checks.append(dict(time=_local_time(run.origin),algorithm=run.algorithm,count=len(errors),mae=round(sum(errors)/len(errors),2)))
-        return Response({"models": rows, "checks":checks})
+                checks.append(
+                    dict(
+                        time=_local_time(run.origin),
+                        algorithm=run.algorithm,
+                        count=len(errors),
+                        mae=round(sum(errors) / len(errors), 2),
+                    )
+                )
+        return Response({"models": rows, "checks": checks})
 
 
 class CityRemoveView(BaseAPIView):
@@ -163,12 +197,15 @@ class CityRemoveView(BaseAPIView):
         ForecastModel.objects.filter(city=city).update(is_active=False)
         # 清空缓存
         from django.core.cache import cache
+
         cache.clear()
-        return Response({
-            "detail": f"已撤销城市「{name}」的采集与预测",
-            "city": city_payload(city),
-            "action": "removed",
-        })
+        return Response(
+            {
+                "detail": f"已撤销城市「{name}」的采集与预测",
+                "city": city_payload(city),
+                "action": "removed",
+            }
+        )
 
 
 class PlaceSearchView(BaseAPIView):
@@ -212,17 +249,17 @@ class SyncView(BaseAPIView):
 
     def get(self, request):
         with jobs.lock:
-            return Response({**jobs.state, "results":list(jobs.state["results"])})
+            return Response({**jobs.state, "results": list(jobs.state["results"])})
 
     def post(self, request):
         days = max(1, min(_as_int(request.data.get("days"), 60), 92))
         names = request.data.get("cities") or []
         if isinstance(names, str):
             names = [item.strip() for item in names.split(",") if item.strip()]
-        if not isinstance(names,list) or not all(isinstance(n,str) for n in names):
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             raise ValueError("城市列表格式错误")
-        jobs.queue("public" if request.data.get("kind")=="public" else "weather",days,names)
-        return Response({"queued":True},status=202)
+        jobs.queue("public" if request.data.get("kind") == "public" else "weather", days, names)
+        return Response({"queued": True}, status=202)
 
 
 class SyncLogsView(BaseAPIView):
@@ -230,10 +267,10 @@ class SyncLogsView(BaseAPIView):
         logs = SyncLog.objects.select_related("city").order_by("-started_at")[:30]
         return Response(
             {
-                "bulletin":Bulletin.objects.order_by("-published").values().first(),
-                "archive":AirQualityRecord.objects.filter(source="archive").count(),
-                "air":AirQualityRecord.objects.exclude(source="legacy").count(),
-                "weather":WeatherRecord.objects.exclude(source="legacy").count(),
+                "bulletin": Bulletin.objects.order_by("-published").values().first(),
+                "archive": AirQualityRecord.objects.filter(source="archive").count(),
+                "air": AirQualityRecord.objects.exclude(source="legacy").count(),
+                "weather": WeatherRecord.objects.exclude(source="legacy").count(),
                 "logs": [
                     {
                         "id": log.id,
@@ -244,11 +281,13 @@ class SyncLogsView(BaseAPIView):
                         "records": log.records,
                         "status": log.status,
                         "status_text": log.get_status_display(),
-                        "message": log.message if request.user.is_staff or log.status=="success" else "同步未完成，保留上次记录",
+                        "message": log.message
+                        if request.user.is_staff or log.status == "success"
+                        else "同步未完成，保留上次记录",
                         "stats": log.stats,
                     }
                     for log in logs
-                ]
+                ],
             }
         )
 
@@ -265,21 +304,33 @@ class RecordsView(BaseAPIView):
             queryset = queryset.filter(level=level)
         keyword = request.query_params.get("keyword", "").strip()
         if keyword:
-            queryset = queryset.filter(Q(level__icontains=keyword) | Q(primary_pollutant__icontains=keyword))
+            queryset = queryset.filter(
+                Q(level__icontains=keyword) | Q(primary_pollutant__icontains=keyword)
+            )
 
         total = queryset.count()
         start = (page - 1) * page_size
         rows = list(
             queryset.order_by("-timestamp").values(
-                "timestamp", "source", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"
+                "timestamp",
+                "source",
+                "pm2_5",
+                "pm10",
+                "o3",
+                "no2",
+                "so2",
+                "co",
+                "aqi",
+                "primary_pollutant",
+                "level",
             )[start : start + page_size]
         )
         timestamps = [row["timestamp"] for row in rows]
         weather_map = {
             item["timestamp"]: item
-            for item in WeatherRecord.objects.exclude(source="legacy").filter(city=city, timestamp__in=timestamps).values(
-                "timestamp", "temperature", "humidity", "wind_speed", "precipitation"
-            )
+            for item in WeatherRecord.objects.exclude(source="legacy")
+            .filter(city=city, timestamp__in=timestamps)
+            .values("timestamp", "temperature", "humidity", "wind_speed", "precipitation")
         }
         for index, row in enumerate(rows):
             row["timestamp"] = _local_time(row["timestamp"])
@@ -294,11 +345,41 @@ class RecordsView(BaseAPIView):
 
 class AssistantView(BaseAPIView):
     def post(self, request):
-        question = (request.data.get("question") or "").strip()
+        question = request.data.get("question")
+        if not isinstance(question, str):
+            raise ValueError("问题应为文本")
+        question = question.strip()
         city = request.data.get("city")
         history = request.data.get("history") or []
         if not question:
             return Response({"detail": "问题不能为空"}, status=status.HTTP_400_BAD_REQUEST)
         if not isinstance(history, list):
             history = []
-        return Response(assistant_answer(question, city, history))
+        if len(question) > 500:
+            raise ValueError("问题请限制在 500 字以内")
+        from assistant import llm
+        from core.models import Profile
+
+        history = [
+            item for item in history[-8:] if isinstance(item, dict) and isinstance(item.get("text"), str)
+        ]
+        audience = "普通市民"
+        if request.user.is_authenticated:
+            audience = (
+                Profile.objects.filter(user=request.user).values_list("audience", flat=True).first()
+                or audience
+            )
+        stream = request.data.get("stream") is True
+        if llm.is_configured():
+            from django.core.cache import caches
+
+            cache = caches["limits"]
+            cache.add("llm:minute", 0, 60)
+            if cache.incr("llm:minute") > 6:
+                return Response({"detail": "本分钟额度已用完，请稍后再试"}, status=429)
+        payload = assistant_answer(question, city, history, audience=audience, stream=stream)
+        if stream and "prompt" in payload:
+            from django.http import StreamingHttpResponse
+
+            return StreamingHttpResponse(llm.events(payload), content_type="application/x-ndjson")
+        return Response(payload)

@@ -4,6 +4,8 @@
   const ACTIVE_KEY = "airscope:activeChat";
   const MAX_CHATS = 20;
   const MAX_MESSAGES = 40;
+  const online = viewer.id !== "0";
+  let persistence=Promise.resolve();
 
   function stamp() {
     const date = new Date();
@@ -25,12 +27,12 @@
     data() {
       return {
         city: AirApp.city(),
-        input: "",
+        input: "",logged:online,qwen:viewer.qwen,
         sending: false,
         messages: [],
         chats: [],
         activeId: "",
-        suggestions: ["当前空气质量怎么样？", "明天适合跑步吗", "各城市空气质量排名", "AQI 等级怎么划分？"],
+        suggestions: ["对比北京、上海、广州近30天的空气质量", "明天适合跑步吗", "各城市空气质量排名", "AQI 等级怎么划分？"],
       };
     },
     computed: {
@@ -38,8 +40,8 @@
         return this.chats.find((item) => item.id === this.activeId) || null;
       },
     },
-    mounted() {
-      this.restore();
+    async mounted() {
+      await this.restore();
       window.addEventListener("city-change", (event) => {
         this.city = event.detail;
         this.refreshWelcome();
@@ -51,7 +53,7 @@
       welcome() {
         const total = window.__CITIES__ ? window.__CITIES__.length : 0;
         return (
-          "你好，我是 AirScope 空气质量助手。已接入全国 " +
+          "你好，我是 晴知 空气质量助手。已接入全国 " +
           total +
           " 个城市的监测数据、预测模型与天气预报，当前城市为 " +
           this.city +
@@ -65,11 +67,12 @@
           this.persist();
         }
       },
-      restore() {
+      async restore() {
         let stored = [];
         try {
-          stored = JSON.parse(localStorage.getItem(STORE_KEY) || "[]") || [];
+          stored = online ? (await AirApp.api("/api/preferences/")).chats : JSON.parse(localStorage.getItem(STORE_KEY) || "[]") || [];
         } catch (error) {
+          if(online){AirApp.toast("会话未载入，刷新后重试","error");return}
           stored = [];
         }
         if (Array.isArray(stored) && stored.length) {
@@ -141,18 +144,27 @@
             title: chat.title,
             messages: chat.messages.slice(-MAX_MESSAGES),
           }));
-          localStorage.setItem(STORE_KEY, JSON.stringify(payload));
+          if(online){
+            const chats=JSON.parse(JSON.stringify(payload));
+            persistence=persistence.then(()=>AirApp.post("/api/preferences/",{chats})).catch(e=>AirApp.toast("会话未保存："+e.message));
+          }else localStorage.setItem(STORE_KEY, JSON.stringify(payload));
           localStorage.setItem(ACTIVE_KEY, this.activeId);
         } catch (error) {
           /* 本地存储超限时静默跳过，不影响当前对话 */
         }
       },
-      ask(text) {
+      markdown(value) {
+        const el=document.createElement("span");
+        el.textContent=value;
+        return el.innerHTML.replace(/^\s*###? (.+)$/gm,"<strong>$1</strong>")
+          .replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/^- /gm,"• ");
+      },
+      async ask(text) {
         const question = (typeof text === "string" ? text : this.input).trim();
         if (!question || this.sending) return;
         this.input = "";
         const history = this.messages
-          .filter((item) => item.text && !item.chart)
+          .filter((item) => item.text && !item.welcome)
           .slice(-8)
           .map((item) => ({ role: item.role === "user" ? "user" : "assistant", text: item.text }));
         const chat = this.chats.find((item) => item.id === this.activeId);
@@ -163,31 +175,34 @@
         this.persist();
         this.sending = true;
         this.scrollBottom();
-        AirApp.post("/api/assistant/", { question: question, city: this.city, history: history })
-          .then((result) => {
-            this.messages.push({
-              role: "bot",
-              text: result.answer,
-              chart: result.chart || null,
-              engine: result.engine || "",
-              time: stamp(),
-            });
-            if (result.suggestions && result.suggestions.length) {
-              this.suggestions = result.suggestions;
+        const messages=this.messages;
+        messages.push({role:"bot",text:"",time:stamp()});
+        const bot=messages[messages.length-1];
+        try{
+          const response=await fetch("/api/assistant/",{method:"POST",headers:AirApp.headers,
+            body:JSON.stringify({question,city:this.city,history,stream:true})});
+          let result;
+          if((response.headers.get("content-type")||"").includes("ndjson")){
+            const reader=response.body.getReader(), decoder=new TextDecoder();
+            let pending="";
+            while(true){
+              const {value,done}=await reader.read();
+              if(done)break;
+              const lines=(pending+decoder.decode(value,{stream:true})).split("\n");pending=lines.pop();
+              for(const line of lines){
+                const item=JSON.parse(line);
+                if(item.delta){bot.text+=item.delta;this.scrollBottom()}else result=item;
+              }
             }
-            this.sending = false;
-            this.persist();
-            this.$nextTick(() => {
-              this.renderCharts();
-              this.scrollBottom();
-            });
-          })
-          .catch((error) => {
-            this.messages.push({ role: "bot", text: "抱歉，回答失败：" + error.message, time: stamp() });
-            this.sending = false;
-            this.persist();
-            this.$nextTick(() => this.scrollBottom());
-          });
+          }else result=await response.json();
+          if(!response.ok||!result)throw new Error(result?.detail||"请求中断");
+          Object.assign(bot,{text:result.answer,chart:result.chart,engine:result.engine});
+          if(result.suggestions?.length)this.suggestions=result.suggestions;
+        }catch(e){bot.text="回答失败："+e.message}
+        finally{
+          this.sending=false;this.persist();
+          this.$nextTick(()=>{this.renderCharts();this.scrollBottom()});
+        }
       },
       scrollBottom() {
         this.$nextTick(() => {
@@ -203,7 +218,7 @@
           if (!message || !message.chart) return;
           const chart = message.chart;
           if (chart.type === "trend") {
-            const colors = ["#3ddcff", "#ffc861"];
+            const colors = ["#068579","#de8d27","#3773bc","#ac56a0","#c95562","#256673"];
             Charts.line(node, {
               times: chart.times,
               series: chart.series.map((item, order) => ({

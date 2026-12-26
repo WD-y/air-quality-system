@@ -42,6 +42,7 @@
         this.error = "";
         try {
           const result = await AirApp.api("/api/forecast/", { city: this.city, hours: 24 });
+          if (result.city.name !== this.city) return;
           this.forecast = result;
           this.model = result.model;
           this.loading = false;

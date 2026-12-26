@@ -13,7 +13,14 @@ from django.utils import timezone
 from analytics.aqi import LEVELS, POLLUTANT_LABELS, aqi_level
 from datahub.models import AirQualityRecord, City, SyncLog, WeatherRecord
 
-POLLUTANT_UNITS = {"pm2_5": "μg/m³", "pm10": "μg/m³", "o3": "μg/m³", "no2": "μg/m³", "so2": "μg/m³", "co": "mg/m³"}
+POLLUTANT_UNITS = {
+    "pm2_5": "μg/m³",
+    "pm10": "μg/m³",
+    "o3": "μg/m³",
+    "no2": "μg/m³",
+    "so2": "μg/m³",
+    "co": "mg/m³",
+}
 POLLUTANT_STANDARDS = {"pm2_5": 60, "pm10": 120, "o3": 200, "no2": 200, "so2": 500, "co": 10}
 
 
@@ -49,7 +56,8 @@ def latest_data_time():
 def city_latest_time(city: City):
     """单个城市的最新监测时间：各城市同步进度可能不同。"""
     return (
-        AirQualityRecord.objects.exclude(source="legacy").filter(city=city)
+        AirQualityRecord.objects.exclude(source="legacy")
+        .filter(city=city)
         .order_by("-timestamp")
         .values_list("timestamp", flat=True)
         .first()
@@ -61,18 +69,34 @@ def air_queryset(city: City, hours: int):
     if anchor is None:
         return AirQualityRecord.objects.none()
     since = anchor - timedelta(hours=hours)
-    return AirQualityRecord.objects.exclude(source="legacy").filter(city=city, timestamp__gt=since, timestamp__lte=anchor).order_by("timestamp")
+    return (
+        AirQualityRecord.objects.exclude(source="legacy")
+        .filter(city=city, timestamp__gt=since, timestamp__lte=anchor)
+        .order_by("timestamp")
+    )
 
 
 def air_frame(city: City, hours: int) -> pd.DataFrame:
     rows = list(
         air_queryset(city, hours).values(
-            "timestamp", "source", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"
+            "timestamp",
+            "source",
+            "pm2_5",
+            "pm10",
+            "o3",
+            "no2",
+            "so2",
+            "co",
+            "aqi",
+            "primary_pollutant",
+            "level",
         )
     )
     frame = pd.DataFrame(rows)
     if not frame.empty:
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"]).dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+        frame["timestamp"] = (
+            pd.to_datetime(frame["timestamp"]).dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+        )
     return frame
 
 
@@ -80,21 +104,37 @@ def weather_frame(city: City, hours: int) -> pd.DataFrame:
     anchor = city_latest_time(city) or timezone.now()
     since = anchor - timedelta(hours=hours)
     rows = list(
-        WeatherRecord.objects.exclude(source="legacy").filter(city=city, timestamp__gt=since, timestamp__lte=anchor)
+        WeatherRecord.objects.exclude(source="legacy")
+        .filter(city=city, timestamp__gt=since, timestamp__lte=anchor)
         .order_by("timestamp")
         .values(
-            "timestamp", "temperature", "humidity", "pressure", "wind_speed", "wind_direction", "precipitation",
-            "weather_code", "boundary_layer_height",
+            "timestamp",
+            "temperature",
+            "humidity",
+            "pressure",
+            "wind_speed",
+            "wind_direction",
+            "precipitation",
+            "weather_code",
+            "boundary_layer_height",
         )
     )
     frame = pd.DataFrame(rows)
     if not frame.empty:
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"]).dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+        frame["timestamp"] = (
+            pd.to_datetime(frame["timestamp"]).dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+        )
     return frame
 
 
 def cache_key(prefix: str, city: City, hours: int) -> str:
-    latest = AirQualityRecord.objects.exclude(source="legacy").filter(city=city).order_by("-timestamp").values_list("timestamp", flat=True).first()
+    latest = (
+        AirQualityRecord.objects.exclude(source="legacy")
+        .filter(city=city)
+        .order_by("-timestamp")
+        .values_list("timestamp", flat=True)
+        .first()
+    )
     stamp = int(latest.timestamp()) if latest else 0
     return f"aq:{prefix}:{city.code}:{hours}:{stamp}"
 
@@ -142,12 +182,18 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
             "wind_direction": _round(last_weather["wind_direction"]),
             "precipitation": _round(last_weather["precipitation"]),
             "boundary_layer_height": _round(last_weather["boundary_layer_height"], 0),
-            "weather_code": int(last_weather["weather_code"]) if not pd.isna(last_weather["weather_code"]) else 1,
+            "weather_code": int(last_weather["weather_code"])
+            if not pd.isna(last_weather["weather_code"])
+            else 1,
         }
 
     yesterday = current_row["timestamp"] - timedelta(hours=24)
     prior = frame[frame["timestamp"] == yesterday]
-    aqi_24h_ago = int(prior.iloc[0]["aqi"]) if not prior.empty and prior.iloc[0]["source"] == current_row["source"] else None
+    aqi_24h_ago = (
+        int(prior.iloc[0]["aqi"])
+        if not prior.empty and prior.iloc[0]["source"] == current_row["source"]
+        else None
+    )
     recent = frame[frame["timestamp"] > yesterday]
     last_week = frame.tail(24 * 7)
 
@@ -182,7 +228,8 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
             "advice": level_info["advice"],
             "primary_pollutant": current_row["primary_pollutant"] or "无",
             "time": _iso(current_row["timestamp"]),
-            "source": current_row["source"], "aqi_24h_ago": aqi_24h_ago,
+            "source": current_row["source"],
+            "aqi_24h_ago": aqi_24h_ago,
             "delta": int(current_row["aqi"] - aqi_24h_ago) if aqi_24h_ago is not None else None,
         },
         "pollutants": pollutants,
@@ -228,26 +275,45 @@ def city_ranking(hours: int = 24, offset: int = 0) -> list[dict]:
         return cached
     start = end - timedelta(hours=hours)
     current = Q(timestamp__gt=start)
-    rows = qs.filter(timestamp__gt=start-timedelta(hours=hours), timestamp__lte=end).order_by().values(
-        "city_id","city__name","city__province","city__latitude","city__longitude"
-    ).annotate(avg=Avg("aqi", filter=current), n=Count("id",filter=current),
-               prev=Avg("aqi",filter=~current), pn=Count("id",filter=~current),
-               pm25=Avg("pm2_5",filter=current), pm10=Avg("pm10",filter=current),
-               o3=Avg("o3",filter=current), last=Max("timestamp"))
+    rows = (
+        qs.filter(timestamp__gt=start - timedelta(hours=hours), timestamp__lte=end)
+        .order_by()
+        .values("city_id", "city__name", "city__province", "city__latitude", "city__longitude")
+        .annotate(
+            avg=Avg("aqi", filter=current),
+            n=Count("id", filter=current),
+            prev=Avg("aqi", filter=~current),
+            pn=Count("id", filter=~current),
+            pm25=Avg("pm2_5", filter=current),
+            pm10=Avg("pm10", filter=current),
+            o3=Avg("o3", filter=current),
+            last=Max("timestamp"),
+        )
+    )
     result = []
     for row in rows:
-        if row["n"] < hours * .75:
+        if row["n"] < hours * 0.75:
             continue
         level = aqi_level(row["avg"])
-        result.append({
-            "city": row["city__name"], "city_id":row["city_id"], "province":row["city__province"],
-            "coords":[row["city__longitude"], row["city__latitude"]], "end":_iso(end),
-            "aqi":_round(row["avg"]), "level":level["level"], "color":level["color"],
-            "count":row["n"], "pm25":_round(row["pm25"]), "pm10":_round(row["pm10"]), "o3":_round(row["o3"]),
-            "change":_round(row["prev"]-row["avg"]) if row["pn"] >= hours*.75 else None,
-        })
+        result.append(
+            {
+                "city": row["city__name"],
+                "city_id": row["city_id"],
+                "province": row["city__province"],
+                "coords": [row["city__longitude"], row["city__latitude"]],
+                "end": _iso(end),
+                "aqi": _round(row["avg"]),
+                "level": level["level"],
+                "color": level["color"],
+                "count": row["n"],
+                "pm25": _round(row["pm25"]),
+                "pm10": _round(row["pm10"]),
+                "o3": _round(row["o3"]),
+                "change": _round(row["prev"] - row["avg"]) if row["pn"] >= hours * 0.75 else None,
+            }
+        )
     result.sort(key=lambda item: item["aqi"])
-    cache.set(key,result,90)
+    cache.set(key, result, 90)
     return result
 
 
@@ -309,9 +375,7 @@ def correlation(city: City, days: int = 30) -> dict:
     matrix = data.corr().round(3)
     return {
         "labels": [columns[c] for c in list(columns)],
-        "values": [
-            [None if pd.isna(v) else float(v) for v in row] for row in matrix.values.tolist()
-        ],
+        "values": [[None if pd.isna(v) else float(v) for v in row] for row in matrix.values.tolist()],
         "samples": int(len(merged)),
         "insights": _correlation_insights(matrix, data),
         "data_range": {
@@ -326,7 +390,12 @@ def _correlation_insights(matrix: pd.DataFrame, data: pd.DataFrame) -> list[str]
     if "aqi" not in matrix.columns:
         return []
     insights = []
-    for column, label in [("wind_speed", "风速"), ("humidity", "湿度"), ("temperature", "气温"), ("precipitation", "降水")]:
+    for column, label in [
+        ("wind_speed", "风速"),
+        ("humidity", "湿度"),
+        ("temperature", "气温"),
+        ("precipitation", "降水"),
+    ]:
         value = matrix.loc["aqi", column]
         if pd.isna(value):
             continue
@@ -347,13 +416,18 @@ def pattern(city: City, days: int = 14) -> dict:
     by_weekday = frame.groupby("weekday")["aqi"].mean().reindex(range(7))
     daily = frame.groupby("date")["aqi"].agg(["mean", "max", "min"]).reset_index()
     return {
-        "hourly": {"hours": [f"{h:02d}:00" for h in range(24)], "aqi": [_round(v) for v in by_hour.tolist()]},
+        "hourly": {
+            "hours": [f"{h:02d}:00" for h in range(24)],
+            "aqi": [_round(v) for v in by_hour.tolist()],
+        },
         "weekly": {
             "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
             "aqi": [_round(v) for v in by_weekday.tolist()],
         },
-        "months":[{"month":str(period),"mean":_round(group.aqi.mean()),"count":len(group)}
-                  for period,group in frame.groupby(frame.timestamp.dt.to_period("M"))],
+        "months": [
+            {"month": str(period), "mean": _round(group.aqi.mean()), "count": len(group)}
+            for period, group in frame.groupby(frame.timestamp.dt.to_period("M"))
+        ],
         "calendar": [
             {
                 "date": str(row["date"]),
@@ -389,12 +463,15 @@ def scatter(city: City, days: int = 30) -> dict:
         for row in merged.to_dict("records")
         if not pd.isna(row["wind_speed"]) and not pd.isna(row["pm2_5"])
     ]
-    return {"points": points, "samples": len(points),
-            "data_range": {
-                "start": _iso(merged.iloc[0]["timestamp"]),
-                "end": _iso(merged.iloc[-1]["timestamp"]),
-                "samples": len(points),
-            }}
+    return {
+        "points": points,
+        "samples": len(points),
+        "data_range": {
+            "start": _iso(merged.iloc[0]["timestamp"]),
+            "end": _iso(merged.iloc[-1]["timestamp"]),
+            "samples": len(points),
+        },
+    }
 
 
 def data_quality(city: City, days: int = 30) -> dict:
@@ -403,15 +480,25 @@ def data_quality(city: City, days: int = 30) -> dict:
     days = max(days, 1)
     air = air_queryset(city, days * 24)
     air_count = air.count()
-    weather = WeatherRecord.objects.exclude(source="legacy").filter(city=city, timestamp__gt=since, timestamp__lte=anchor)
+    weather = WeatherRecord.objects.exclude(source="legacy").filter(
+        city=city, timestamp__gt=since, timestamp__lte=anchor
+    )
     weather_count = weather.count()
     latest_log = SyncLog.objects.filter(city=city).first()
-    avg_aqi = AirQualityRecord.objects.exclude(source="legacy").filter(city=city, timestamp__gt=since, timestamp__lte=anchor).aggregate(value=Avg("aqi"))["value"]
+    avg_aqi = (
+        AirQualityRecord.objects.exclude(source="legacy")
+        .filter(city=city, timestamp__gt=since, timestamp__lte=anchor)
+        .aggregate(value=Avg("aqi"))["value"]
+    )
     return {
         "air_records": air_count,
         "weather_records": weather_count,
         "expected": days * 24,
-        "completeness": round(weather.filter(timestamp__in=air.values("timestamp")).count() / (days * 24) * 100, 1) if days else 0,
+        "completeness": round(
+            weather.filter(timestamp__in=air.values("timestamp")).count() / (days * 24) * 100, 1
+        )
+        if days
+        else 0,
         "avg_aqi": round(float(avg_aqi), 1) if avg_aqi else 0,
         "latest_sync": {
             "time": _iso(latest_log.started_at) if latest_log else "",

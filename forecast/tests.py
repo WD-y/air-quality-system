@@ -22,7 +22,8 @@ def seed_city(city: City, hours: int = 260) -> None:
         air_rows.append(
             AirQualityRecord(
                 city=city,
-                timestamp=stamp, source="open-meteo",
+                timestamp=stamp,
+                source="open-meteo",
                 pm2_5=pm2_5,
                 pm10=pm2_5 * 2,
                 o3=60 + index % 10,
@@ -37,7 +38,8 @@ def seed_city(city: City, hours: int = 260) -> None:
         weather_rows.append(
             WeatherRecord(
                 city=city,
-                timestamp=stamp, source="open-meteo",
+                timestamp=stamp,
+                source="open-meteo",
                 temperature=20.0,
                 humidity=60.0,
                 pressure=1010.0,
@@ -97,3 +99,13 @@ class ForecastEngineTest(TestCase):
         seed_city(untrained, hours=200)
         with self.assertRaises(ValueError):
             engine.predict(untrained, horizon=1, auto_train=False)
+
+    def test_windows_require_real_hours_but_not_future_weather(self):
+        frame = engine.build_dataset(self.city)
+        ts = frame.timestamp[120]
+        frame.loc[121, "wind_speed"] = float("nan")
+        self.assertIn(ts, engine.windows(frame, 3)[0].index)
+        broken = frame.drop(index=121)
+        self.assertNotIn(ts, engine.windows(broken, 3)[0].index)
+        frame.loc[121, "source"] = "archive"
+        self.assertNotIn(ts, engine.windows(frame, 3)[0].index)

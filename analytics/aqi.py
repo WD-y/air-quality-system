@@ -7,14 +7,16 @@ from decimal import Decimal
 
 # CO 使用 mg/m³，其他项目使用 μg/m³。小时颗粒物沿用表3日均断点。
 LIMITS = {
-    "pm2_5": [0,35,60,115,150,250,350,500],
-    "pm10": [0,50,120,250,350,420,500,600],
-    "so2": [0,150,500,650,800],
-    "no2": [0,100,200,700,1200,2340,3090,3840],
-    "co": [0,5,10,35,60,90,120,150],
-    "o3": [0,160,200,300,400,800,1000,1200],
+    "pm2_5": [0, 35, 60, 115, 150, 250, 350, 500],
+    "pm10": [0, 50, 120, 250, 350, 420, 500, 600],
+    "so2": [0, 150, 500, 650, 800],
+    "no2": [0, 100, 200, 700, 1200, 2340, 3090, 3840],
+    "co": [0, 5, 10, 35, 60, 90, 120, 150],
+    "o3": [0, 160, 200, 300, 400, 800, 1000, 1200],
 }
-IAQI_BREAKPOINTS = {key: list(zip(values, [0,50,100,150,200,300,400,500])) for key, values in LIMITS.items()}
+IAQI_BREAKPOINTS = {
+    key: list(zip(values, [0, 50, 100, 150, 200, 300, 400, 500])) for key, values in LIMITS.items()
+}
 
 POLLUTANT_LABELS = {
     "pm2_5": "PM2.5",
@@ -69,14 +71,12 @@ def compute_aqi(values: dict[str, float | None]) -> dict:
     values 的键为 pm2_5 / pm10 / o3 / no2 / so2 / co（CO 单位 mg/m³）。
     """
     iaqi_values = {
-        key: iaqi(values.get(key), key)
-        for key in IAQI_BREAKPOINTS
-        if values.get(key) is not None
+        key: iaqi(values.get(key), key) for key in IAQI_BREAKPOINTS if values.get(key) is not None
     }
     if not iaqi_values:
         return {"aqi": 0, "primary_pollutant": "", "level": "", "color": "#00e0a4", "iaqi": {}}
 
-    aqi_value = round(max(iaqi_values.values()))
+    aqi_value = max(1, round(max(iaqi_values.values())))
     primary = ""
     if aqi_value > 50:
         primary = "、".join(POLLUTANT_LABELS[k] for k, v in iaqi_values.items() if v == aqi_value)

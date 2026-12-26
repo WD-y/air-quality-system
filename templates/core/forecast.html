@@ -54,10 +54,10 @@
     <section class="card col-8">
       <div class="card-head">
         <div class="card-title">AQI 历史与预测<span class="card-sub">
-          实际 {{ forecast?.actual?.times?.[0] }} ~ {{ forecast?.actual?.times?.slice(-1)[0] }}
-          · 预测 {{ forecast?.forecast?.times?.[0] }} ~ {{ forecast?.forecast?.times?.slice(-1)[0] }}
+          历史 {{ forecast?.actual?.times?.[0] }} ~ {{ forecast?.actual?.times?.slice(-1)[0] }}
+          · 预测 {{ forecast?.forecast?.times?.[0] }} ~ {{ forecast?.forecast?.times?.[horizon-1] }}
         </span></div>
-        <span class="card-tag" v-if="forecast">峰值 {{ forecast.forecast.peak }} · {{ forecast.forecast.peak_level.level }}</span>
+        <span class="card-tag" v-if="forecast">{{ horizon }}h 峰值 {{ forecast.forecast.aqi?.length ? Math.max(...forecast.forecast.aqi.slice(0,horizon)) : "—" }}</span>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>模型推理中</div>
       <div v-else-if="error" class="empty">{{ error }}</div>
@@ -83,13 +83,15 @@
         </div>
         <div class="method-item">
           <i>EV</i>
-          <div><strong>评估方式</strong><p>按时间划分训练、验证和测试集。切分处留出预测间隔，避免使用未来标签。</p></div>
+          <div><strong>评估方式</strong><p>历史归档与接口估算可能有差异。按时间划分训练、验证和测试集。切分处留出预测间隔，避免使用未来标签。</p></div>
         </div>
       </div>
     </section>
 
     <section class="card col-12">
       <div class="card-head"><div class="card-title">五种方法对照 <span class="card-sub">测试起报点 {{ forecast?.test_size || 0 }} 个 · 时间留出 · 误差越小越好</span></div></div>
+      <p class="insight" v-if="model?.id && model.mae>model.baseline_mae">本次测试中，验证集优选方法的误差高于持续性基线。请结合最新观测，谨慎解读预测。</p>
+      <p v-else-if="model?.id && model.improvement===0" class="insight">本次测试未见误差改善。持续性基线将当前 AQI 延续到各预测时刻。</p>
       <p v-if="forecast?.stale" class="insight">数据未更新，图中为历史起点的推演，不用于当前出行。</p>
       <div class="table-wrap" v-if="forecast?.scores?.length"><table class="table">
       <thead><tr><th>方法</th><th>验证 MAE</th><th>测试 MAE</th><th>测试 RMSE</th><th>测试 R²</th></tr></thead>

@@ -63,12 +63,12 @@
     <section class="card col-4">
       <div class="card-head">
         <div class="card-title">已接入城市<span class="card-sub">共 {{ cities.length }} 城 </span></div>
-        <span class="card-tag">软删除</span>
+        <span class="card-tag" v-if="staff">软删除</span>
       </div>
       <div class="rank-list" style="max-height:480px">
         <div class="rank-row" v-for="c in cities" :key="c.id">
           <span class="rank-name">{{ c.name }}</span>
-          <span class="rank-bar">{{ c.province }}</span>
+          <small style="flex:1">{{ c.province }}</small>
           <button v-if="staff" class="btn btn-ghost btn-sm" style="padding:4px 8px;height:auto"
                   @click="removeCity(c.name)" title="撤销此城市">撤销</button>
         </div>

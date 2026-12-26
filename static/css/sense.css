@@ -67,3 +67,7 @@
 .page-screen .nav-right .city-option,.page-screen .nav-right .city-group-head{color:#173e52}
 @media(max-width:1000px){.atlas-layout{grid-template-columns:1fr}.geobox{grid-row:1}.wallhead span{display:none}.wallhead h1{font-size:18px}.geo{height:360px}}
 
+.chat-shell{margin-top:18px}.msg-bubble:has(.msg-chart){width:min(690px,84%)}.msg-bubble .msg-chart{height:245px}
+.msg-meta{margin-top:8px;display:flex;align-items:center;gap:10px;font-size:11px;opacity:.8}
+@media(max-width:760px){.msg-bubble:has(.msg-chart){width:88%}.chat-sessions{margin-bottom:14px}.suggestions{flex-wrap:wrap}.msg{min-width:0}.card-title{font-size:15px}.chat-input{padding:10px}.chat-body{padding:10px}}
+

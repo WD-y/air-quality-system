@@ -92,13 +92,13 @@
             values: this.correlation.values,
           });
         }
-        if (this.$refs.hourly && this.pattern) {
+        if (this.$refs.hourly && this.pattern.hourly) {
           Charts.line(this.$refs.hourly, {
             times: this.pattern.hourly.hours,
             series: [{ name: "平均 AQI", data: this.pattern.hourly.aqi, color: "#05877a" }],
           });
         }
-        if (this.$refs.weekly && this.pattern) {
+        if (this.$refs.weekly && this.pattern.weekly) {
           const values = this.pattern.weekly.aqi;
           Charts.bar(this.$refs.weekly, {
             labels: this.pattern.weekly.labels,
@@ -113,7 +113,7 @@
             barWidth: 24,
           });
         }
-        if (this.$refs.scatter && this.scatterData) {
+        if (this.$refs.scatter && this.scatterData.points) {
           Charts.scatter(this.$refs.scatter, {
             points: this.scatterData.points,
             xName: "风速 (m/s)",

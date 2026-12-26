@@ -48,6 +48,7 @@
     return Object.assign(
       {
         trigger: "axis",
+        renderMode: "richText",
         confine: true,
         backgroundColor: "rgba(8, 18, 32, 0.96)",
         borderColor: "rgba(96, 150, 215, 0.32)",
@@ -435,6 +436,7 @@
       grid: { left: 96, right: 40, top: 10, bottom: 10, containLabel: false },
       tooltip: {
         trigger: "axis",
+        renderMode: "richText",
         confine: true,
         axisPointer: { type: "shadow" },
         backgroundColor: "rgba(8, 18, 32, 0.96)",

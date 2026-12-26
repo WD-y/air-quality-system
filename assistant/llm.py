@@ -62,9 +62,7 @@ def _search_chat(messages: list[dict], temperature: float, timeout: int) -> str:
         },
     }
     try:
-        response = requests.post(
-            DASHSCOPE_SEARCH_URL, headers=_headers(), json=body, timeout=timeout
-        )
+        response = requests.post(DASHSCOPE_SEARCH_URL, headers=_headers(), json=body, timeout=timeout)
     except requests.RequestException as exc:
         raise LLMError(f"联网搜索网络请求失败：{exc}") from exc
     if response.status_code >= 400:
@@ -86,6 +84,7 @@ def _plain_chat(messages: list[dict], temperature: float, timeout: int) -> str:
                 "messages": messages,
                 "temperature": temperature,
                 "stream": False,
+                "max_tokens": 600,
             },
             timeout=timeout,
         )
@@ -104,3 +103,38 @@ def _plain_chat(messages: list[dict], temperature: float, timeout: int) -> str:
         return payload["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, ValueError) as exc:
         raise LLMError("大模型返回内容格式异常") from exc
+
+
+def events(payload):
+    """额度或网络异常时，以本地分析替代不完整的回答。"""
+    import json
+
+    def line(obj):
+        return json.dumps(obj, ensure_ascii=False) + "\n"
+
+    body = dict(model=model_name(), messages=payload.pop("prompt"), stream=True, max_tokens=600)
+    try:
+        url = settings.LLM_BASE_URL.rstrip("/") + "/chat/completions"
+        with requests.post(url, headers=_headers(), json=body, stream=True, timeout=(6, 40)) as response:
+            response.raise_for_status()
+            complete = False
+            text = ""
+            for raw in response.iter_lines(chunk_size=256):
+                if not raw.startswith(b"data:"):
+                    continue
+                chunk = raw[5:].strip()
+                if chunk == b"[DONE]":
+                    complete = True
+                    break
+                for choice in json.loads(chunk).get("choices", []):
+                    part = choice.get("delta", {}).get("content")
+                    if part:
+                        text += part
+                        yield line({"delta": part})
+            if complete and text:
+                payload["answer"] = text
+            else:
+                payload["engine"] = "本地数据引擎"
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        payload["engine"] = "本地数据引擎"
+    yield line(payload)

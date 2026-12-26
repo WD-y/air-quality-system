@@ -6,6 +6,8 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
+from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 
 from analytics.aqi import compute_aqi
@@ -13,8 +15,6 @@ from analytics.cleaning import clean_air_quality, clean_weather
 from datahub.models import AirQualityRecord, City, SyncLog, WeatherRecord
 
 from . import open_meteo
-from django.db import transaction
-from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 TZ = ZoneInfo("Asia/Shanghai")
@@ -74,7 +74,6 @@ def import_city(
         raise ValueError("清洗后数据为空，无法入库")
 
     air_objects = []
-    aqi_values = []
     for row in air_frame.itertuples(index=False):
         values = {
             "pm2_5": _num(row.pm2_5),
@@ -87,10 +86,10 @@ def import_city(
         result = compute_aqi(values)
         if not result["iaqi"] or (len(result["iaqi"]) < 6 and result["aqi"] <= 100):
             continue
-        aqi_values.append(result["aqi"])
         air_objects.append(
             AirQualityRecord(
-                city=city, source="open-meteo",
+                city=city,
+                source="open-meteo",
                 timestamp=_to_aware(row.timestamp),
                 aqi=result["aqi"],
                 primary_pollutant=result["primary_pollutant"],
@@ -103,7 +102,8 @@ def import_city(
     for row in weather_frame.dropna(subset=["temperature", "wind_speed"]).itertuples(index=False):
         weather_objects.append(
             WeatherRecord(
-                city=city, source="open-meteo",
+                city=city,
+                source="open-meteo",
                 timestamp=_to_aware(row.timestamp),
                 temperature=_num(row.temperature),
                 humidity=_num(row.humidity),
@@ -120,35 +120,55 @@ def import_city(
         raise ValueError("有效数据不足，保留原始数据")
     with transaction.atomic():
         # 监测归档优先，气象仍可独立更新。
-        monitored = set(AirQualityRecord.objects.filter(
-            city=city, source="archive", timestamp__gte=air_objects[0].timestamp
-        ).values_list("timestamp", flat=True))
+        monitored = set(
+            AirQualityRecord.objects.filter(
+                city=city, source="archive", timestamp__gte=air_objects[0].timestamp
+            ).values_list("timestamp", flat=True)
+        )
         air_objects = [row for row in air_objects if row.timestamp not in monitored]
         AirQualityRecord.objects.bulk_create(
             air_objects,
             batch_size=800,
             update_conflicts=True,
             unique_fields=["city", "timestamp"],
-            update_fields=["source", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"],
+            update_fields=[
+                "source",
+                "pm2_5",
+                "pm10",
+                "o3",
+                "no2",
+                "so2",
+                "co",
+                "aqi",
+                "primary_pollutant",
+                "level",
+            ],
         )
         WeatherRecord.objects.bulk_create(
             weather_objects,
             batch_size=800,
             update_conflicts=True,
             unique_fields=["city", "timestamp"],
-            update_fields=["source", 
-                "temperature", "humidity", "pressure", "wind_speed", "wind_direction", "precipitation", "weather_code",
+            update_fields=[
+                "source",
+                "temperature",
+                "humidity",
+                "pressure",
+                "wind_speed",
+                "wind_direction",
+                "precipitation",
+                "weather_code",
                 "boundary_layer_height",
             ],
         )
-    
+
     cache.clear()
     duration_ms = int((time.perf_counter() - started) * 1000)
     stats = {
         "air": air_stats,
         "weather": weather_stats,
         "source": source,
-        "avg_aqi": round(sum(aqi_values) / len(aqi_values), 1) if aqi_values else 0,
+        "avg_aqi": round(sum(o.aqi for o in air_objects) / len(air_objects), 1) if air_objects else None,
         "warning": warning,
     }
     SyncLog.objects.create(
@@ -200,7 +220,13 @@ def import_all(
 
     def save(city: City, fetched) -> None:
         if fetched[2] == "跳过":
-            SyncLog.objects.create(city=city, source="open-meteo", status="failed", message=fetched[3], finished_at=timezone.now())
+            SyncLog.objects.create(
+                city=city,
+                source="open-meteo",
+                status="failed",
+                message=fetched[3],
+                finished_at=timezone.now(),
+            )
             results.append({"city": city.name, "records": 0, "skipped": True, "warning": fetched[3]})
             return
         try:
@@ -225,9 +251,7 @@ def import_all(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for start in range(0, len(city_list), batch_size):
             chunk = city_list[start : start + batch_size]
-            fetched_list = list(
-                pool.map(lambda item: fetch_city_rows(item, days, allow_network), chunk)
-            )
+            fetched_list = list(pool.map(lambda item: fetch_city_rows(item, days, allow_network), chunk))
             for city, fetched in zip(chunk, fetched_list):
                 store(city, fetched)
     return results
