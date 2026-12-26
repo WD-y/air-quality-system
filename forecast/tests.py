@@ -22,7 +22,7 @@ def seed_city(city: City, hours: int = 260) -> None:
         air_rows.append(
             AirQualityRecord(
                 city=city,
-                timestamp=stamp,
+                timestamp=stamp, source="open-meteo",
                 pm2_5=pm2_5,
                 pm10=pm2_5 * 2,
                 o3=60 + index % 10,
@@ -37,7 +37,7 @@ def seed_city(city: City, hours: int = 260) -> None:
         weather_rows.append(
             WeatherRecord(
                 city=city,
-                timestamp=stamp,
+                timestamp=stamp, source="open-meteo",
                 temperature=20.0,
                 humidity=60.0,
                 pressure=1010.0,

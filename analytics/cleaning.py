@@ -16,7 +16,7 @@ VALID_RANGES = {
     "pm2_5": (0, 1000),
     "pm10": (0, 2000),
     "o3": (0, 1200),
-    "no2": (0, 1000),
+    "no2": (0, 3840),
     "so2": (0, 2000),
     "co": (0, 100),
     "boundary_layer_height": (0, 6000),
@@ -58,20 +58,10 @@ def _prepare_frame(rows: list[dict], numeric_columns: list[str]) -> tuple[pd.Dat
         low, high = VALID_RANGES[column]
         frame.loc[(frame[column] < low) | (frame[column] > high), column] = np.nan
 
-    # 滑动中位数 + MAD 修正极端突刺（保留真实污染过程）
-    for column in numeric_columns:
-        rolling_median = frame[column].rolling(25, center=True, min_periods=5).median()
-        mad = (frame[column] - rolling_median).abs().rolling(25, center=True, min_periods=5).median()
-        threshold = (mad * 6).fillna(float("inf"))
-        mask = (frame[column] - rolling_median).abs() > threshold
-        stats["outliers"] += int(mask.sum())
-        frame.loc[mask, column] = rolling_median[mask]
-
-    # 线性插值 + 前后向填充，仍缺失则用中位数
-    frame[numeric_columns] = (
-        frame[numeric_columns].interpolate(method="linear", limit_direction="both").ffill().bfill()
-    )
-    frame[numeric_columns] = frame[numeric_columns].fillna(frame[numeric_columns].median())
+    # 物理范围内的峰值保留，禁止用未来数据反填训练样本。
+    stats["outliers"] = int(frame[numeric_columns].isna().sum().sum()) - stats["missing"]
+    frame[numeric_columns] = frame[numeric_columns].ffill(limit=2)
+    stats["remaining"] = int(frame[numeric_columns].isna().sum().sum())
     return frame, stats
 
 

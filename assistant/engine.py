@@ -179,12 +179,16 @@ def _status_answer(city: City) -> tuple[str, dict | None]:
     summary = data["summary"]
     pollutants = [item for item in data["pollutants"] if item["value"] is not None]
     worst = max(pollutants, key=lambda item: item["ratio"] or 0) if pollutants else None
+    if current["delta"] is None:
+        current = dict(current, delta=0)
     trend_word = "上升" if current["delta"] > 3 else ("下降" if current["delta"] < -3 else "基本持平")
 
     lines = [
         f"{city.name}当前（{current['time']}）AQI 为 {current['aqi']}，空气质量等级为「{current['level']}」，首要污染物为 {current['primary_pollutant']}。",
         f"与 24 小时前相比 AQI {trend_word} {abs(current['delta'])}，近 24 小时平均 AQI {summary['avg_aqi']}，波动区间 {summary['min_aqi']}~{summary['max_aqi']}。",
     ]
+    if data["current"]["delta"] is None:
+        lines[1] = "缺少昨天同时刻记录，无法比较。"
     if worst:
         lines.append(f"六项污染物中 {worst['name']} 占标率最高（{worst['ratio']}%，浓度 {worst['value']} {worst['unit']}）。")
     weather = data.get("weather") or {}
@@ -279,7 +283,7 @@ def _advice_answer(city: City) -> tuple[str, dict | None]:
     text = (
         f"{city.name}当前 AQI {current['aqi']}，等级「{level}」，首要污染物 {current['primary_pollutant']}。\n"
         f"出行建议：{groups.get(level, current['advice'])}\n"
-        f"官方提示：{current['advice']}。"
+        f"参考提示：{current['advice']}。"
     )
     return text, None
 
@@ -434,7 +438,7 @@ def _weather_forecast_text(city: City, question: str) -> str:
         f"未来 24 小时气象预报（{rows[0]['timestamp']:%m-%d %H:%M} ~ {rows[-1]['timestamp']:%m-%d %H:%M}，Open-Meteo 在线预报）："
         f"气温 {min(temperatures):.1f}~{max(temperatures):.1f}℃，"
         f"降水合计 {sum(precipitation):.1f}mm（单小时最大 {max(precipitation):.1f}mm），"
-        f"风速 {min(winds):.1f}~{max(winds):.1f} km/h，"
+        f"风速 {min(winds):.1f}~{max(winds):.1f} m/s，"
         f"天气现象：{'、'.join(names) or '未知'}。"
     )
     cache.set(cache_key, text, 1800)
@@ -458,7 +462,7 @@ def _data_context(city: City, cities: list[City], intent: str, draft: str, quest
             ("temperature", "气温", "℃"),
             ("humidity", "相对湿度", "%"),
             ("pressure", "气压", "hPa"),
-            ("wind_speed", "风速", "km/h"),
+            ("wind_speed", "风速", "m/s"),
             ("precipitation", "降水", "mm"),
             ("boundary_layer_height", "边界层高度", "m"),
         ]

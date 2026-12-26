@@ -1,10 +1,4 @@
-"""空气质量预测引擎。
-
-思路：以「当前时刻的污染物、气象与滞后特征」直接回归「未来第 h 小时 AQI」，
-对 1~24 小时分别训练一个梯度提升回归器（直接多步预测），避免递归误差累积。
-同时计算持续性基线（用当前 AQI 作为预测值）作为对照。
-"""
-
+"""按小时构造特征，时间留出验证、测试，并保留逐步长误差。"""
 from __future__ import annotations
 
 import logging
@@ -18,7 +12,11 @@ import pandas as pd
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
-from sklearn.ensemble import GradientBoostingRegressor
+from sklearn.ensemble import GradientBoostingRegressor, HistGradientBoostingRegressor, RandomForestRegressor
+from django.db import transaction
+from threadpoolctl import threadpool_limits
+from forecast.models import Prediction
+from analytics.services import city_latest_time
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from analytics.aqi import aqi_level
@@ -29,7 +27,7 @@ from forecast.models import ForecastModel
 logger = logging.getLogger(__name__)
 
 BASE_FEATURES = [
-    "pm2_5", "pm10", "o3", "no2", "so2", "co",
+    "aqi", "pm2_5", "pm10", "o3", "no2", "so2", "co",
     "temperature", "humidity", "pressure", "wind_speed", "wind_dir_sin", "wind_dir_cos", "precipitation",
     "boundary_layer_height",
     "aqi_lag1", "aqi_lag2", "aqi_lag3", "aqi_lag6", "aqi_lag12", "aqi_lag24", "aqi_lag48",
@@ -40,7 +38,7 @@ BASE_FEATURES = [
 TARGET_TIME_FEATURES = ["t_hour_sin", "t_hour_cos", "t_weekday", "t_is_weekend", "t_month"]
 FEATURES = BASE_FEATURES + TARGET_TIME_FEATURES
 
-FEATURE_LABELS = {
+FEATURE_LABELS = {"aqi": "当前 AQI", "step":"提前小时数",
     "pm2_5": "PM2.5 浓度", "pm10": "PM10 浓度", "o3": "O₃ 浓度", "no2": "NO₂ 浓度",
     "so2": "SO₂ 浓度", "co": "CO 浓度", "temperature": "气温", "humidity": "相对湿度",
     "pressure": "气压", "wind_speed": "风速", "wind_dir_sin": "风向(正弦)", "wind_dir_cos": "风向(余弦)",
@@ -65,6 +63,7 @@ def build_dataset(city: City, days: int = 120) -> pd.DataFrame:
     if len(frame) < 200:
         raise ValueError(f"{city.name} 有效样本仅 {len(frame)} 条，至少需要 200 条")
 
+    frame = frame.set_index("timestamp").asfreq("h").reset_index()
     radians = np.deg2rad(frame["wind_direction"].astype(float).fillna(0))
     frame["wind_dir_sin"] = np.sin(radians)
     frame["wind_dir_cos"] = np.cos(radians)
@@ -84,232 +83,171 @@ def build_dataset(city: City, days: int = 120) -> pd.DataFrame:
     frame["weekday"] = stamp.dt.dayofweek
     frame["is_weekend"] = (stamp.dt.dayofweek >= 5).astype(int)
     frame["month"] = stamp.dt.month
-    frame = frame.dropna(subset=BASE_FEATURES + ["aqi"]).reset_index(drop=True)
+    frame = frame.dropna(subset=BASE_FEATURES).reset_index(drop=True)
     if len(frame) < 120:
         raise ValueError(f"{city.name} 特征构造后样本不足（{len(frame)} 条）")
     return frame
 
 
-def _target_time_features(timestamps: pd.Series) -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "t_hour_sin": np.sin(2 * np.pi * timestamps.dt.hour / 24),
-            "t_hour_cos": np.cos(2 * np.pi * timestamps.dt.hour / 24),
-            "t_weekday": timestamps.dt.dayofweek,
-            "t_is_weekend": (timestamps.dt.dayofweek >= 5).astype(int),
-            "t_month": timestamps.dt.month,
-        },
-        index=timestamps.index,
-    )
+PERSIST = "持续性基线"
+DAILY = "昨日同期"
+CANDIDATES = {
+    "随机森林": RandomForestRegressor(n_estimators=32, max_depth=9, random_state=42, n_jobs=1),
+    "GBDT": GradientBoostingRegressor(n_estimators=40, max_depth=3, random_state=42),
+    "直方图梯度提升": HistGradientBoostingRegressor(max_iter=55, max_leaf_nodes=15, random_state=42, early_stopping=False),
+}
 
 
-def train(city: City, horizon: int = 24) -> ForecastModel:
-    """训练并保存模型，返回模型记录。"""
-    horizon = max(1, min(int(horizon), 48))
-    _t0 = time.time()
-    frame = build_dataset(city)
-    models = []
-    metrics = []
-    residual_std = []
-    all_true: list[float] = []
-    all_pred: list[float] = []
-    all_baseline: list[float] = []
-    test_size = max(24, int(len(frame) * 0.18))
+def windows(frame, horizon):
+    """按真实钟点找标签，每一组特征和目标都必须处于同一段连续序列。"""
+    indexed = frame.set_index("timestamp")
+    y = indexed.aqi.asfreq("h")
+    target = pd.concat([y.shift(-h) for h in range(1, horizon+1)], axis=1)
+    prior = pd.concat([y.shift(((-h) % 24)) for h in range(1, horizon+1)], axis=1)
+    valid = target.notna().all(axis=1) & prior.notna().all(axis=1) & y.notna()
+    source = indexed.source.reindex(y.index)
+    # 排除从站点归档切换至接口估算的跨源标签窗口。
+    for step in range(1, horizon+1):
+        valid &= source.eq(source.shift(-step))
+    idx = target.index[valid]
+    return indexed.loc[idx], target.loc[idx].to_numpy(), prior.loc[idx].to_numpy()
 
-    for step in range(1, horizon + 1):
-        target = frame["aqi"].shift(-step)
-        features = pd.concat(
-            [frame[BASE_FEATURES], _target_time_features(frame["timestamp"] + pd.Timedelta(hours=step))], axis=1
-        )
-        mask = target.notna() & features.notna().all(axis=1)
-        x_data = features[mask]
-        y_data = target[mask]
-        split = max(48, len(x_data) - test_size)
-        if len(x_data) <= split:
-            raise ValueError("样本量不足，无法划分训练/测试集")
 
-        model = GradientBoostingRegressor(
-            n_estimators=80, learning_rate=0.08, max_depth=3, subsample=0.85, random_state=42
-        )
-        model.fit(x_data.iloc[:split], np.log1p(y_data.iloc[:split]))
-        prediction = np.clip(np.expm1(model.predict(x_data.iloc[split:])), 0, 500)
-        truth = y_data.iloc[split:].to_numpy()
-        baseline = frame.loc[x_data.index[split:], "aqi"].to_numpy()
+def features(rows, h):
+    x = np.repeat(rows[BASE_FEATURES].to_numpy(dtype=float), h, axis=0)
+    steps = np.tile(np.arange(1, h+1), len(rows))
+    ts = rows.index.repeat(h) + pd.to_timedelta(steps, unit="h")
+    angle = 2*np.pi*ts.hour/24
+    return np.column_stack([x,np.sin(angle),np.cos(angle),ts.dayofweek,ts.dayofweek>=5,ts.month,steps])
 
-        all_true.extend(truth.tolist())
-        all_pred.extend(prediction.tolist())
-        all_baseline.extend(baseline.tolist())
-        error = truth - prediction
-        residual_std.append(float(np.std(error)))
-        metrics.append(
-            {
-                "horizon": step,
-                "mae": round(float(mean_absolute_error(truth, prediction)), 2),
-                "rmse": round(float(mean_squared_error(truth, prediction) ** 0.5), 2),
-                "r2": round(float(r2_score(truth, prediction)), 3) if len(truth) > 2 else 0,
-                "baseline_mae": round(float(mean_absolute_error(truth, baseline)), 2),
-            }
-        )
 
-        # 评估完成后用全量样本重训，用于真实预测
-        final_model = GradientBoostingRegressor(
-            n_estimators=80, learning_rate=0.08, max_depth=3, subsample=0.85, random_state=42
-        )
-        final_model.fit(x_data, np.log1p(y_data))
-        models.append(final_model)
+def score(y, pred):
+    return {"mae":round(float(np.abs(y-pred).mean()), 2),
+            "rmse":round(float(np.sqrt(np.mean((y-pred)**2))), 2),
+            "r2":round(float(r2_score(y.ravel(), pred.ravel())), 4)}
 
-    importance = sorted(
-        (
-            {"name": FEATURE_LABELS.get(name, name), "value": round(float(score) * 100, 2)}
-            for name, score in zip(FEATURES, models[0].feature_importances_)
-        ),
-        key=lambda item: item["value"],
-        reverse=True,
-    )[:10]
 
-    last_timestamp = frame["timestamp"].iloc[-1]
-    artifact_dir = Path(settings.MODEL_DIR)
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{city.code}_h{horizon}_{timezone.now():%Y%m%d%H%M%S}.joblib"
-    artifact_path = artifact_dir / filename
-    joblib.dump(
-        {
-            "features": FEATURES,
-            "models": models,
-            "residual_std": residual_std,
-            "metrics": metrics,
-            "horizon": horizon,
-            "last_timestamp": last_timestamp,
-            "city_code": city.code,
-        },
-        artifact_path,
-    )
-
-    overall_mae = float(mean_absolute_error(all_true, all_pred))
-    overall_rmse = float(mean_squared_error(all_true, all_pred) ** 0.5)
-    overall_r2 = float(r2_score(all_true, all_pred))
-    baseline_mae = float(mean_absolute_error(all_true, all_baseline))
-
-    ForecastModel.objects.filter(city=city, horizon=horizon).update(is_active=False)
-    record = ForecastModel.objects.create(
-        city=city,
-        algorithm="梯度提升树 GBDT",
-        horizon=horizon,
-        samples=int(len(frame)),
-        mae=round(overall_mae, 2),
-        rmse=round(overall_rmse, 2),
-        r2=round(overall_r2, 4),
-        baseline_mae=round(baseline_mae, 2),
-        metrics=metrics,
-        feature_importance=importance,
-        artifact=str(artifact_path),
-        duration_ms=int((time.time() - _t0) * 1000),
-    )
-    cache.delete(f"forecast:{city.code}:{horizon}")
-    logger.info("城市 %s 模型训练完成 MAE=%.2f R2=%.3f", city.name, overall_mae, overall_r2)
+def train(city, horizon=24):
+    from sklearn.base import clone
+    started = time.perf_counter()
+    h = max(1, min(int(horizon), 24))
+    rows, y, daily = windows(build_dataset(city), h)
+    size = max(24, len(rows)//6)
+    split, test = len(rows)-2*size, len(rows)-size
+    # 训练标签最晚到验证开始前一小时，验证标签同样不能跨入测试期。
+    if split-h < 48 or size-h < 8:
+        raise ValueError("连续样本不足，无法安全划分训练、验证和测试集")
+    valid = slice(split, test-h)
+    baseline = np.repeat(rows.aqi.to_numpy()[:,None], h, axis=1)
+    predictions = {PERSIST:baseline, DAILY:daily}
+    x = features(rows, h)
+    with threadpool_limits(limits=1):
+        fitted = {}
+        for name, prototype in CANDIDATES.items():
+            model = clone(prototype)
+            end = (split-h)*h
+            model.fit(x[:end], y.ravel()[:end])
+            predictions[name] = np.clip(model.predict(x).reshape(y.shape), 1,500)
+            fitted[name] = model
+        ranking = sorted(predictions, key=lambda n: np.abs(predictions[n][valid]-y[valid]).mean())
+        winner = ranking[0]
+        results = [dict(name=n, validation=score(y[valid], predictions[n][valid])["mae"],
+                        **score(y[test:],predictions[n][test:])) for n in ranking]
+        final = None
+        if winner in fitted:
+            final = fitted[winner].fit(x, y.ravel())
+    # 统一用森林解释特征，避免把基线的结果误标成特征贡献。
+    weights = fitted["随机森林"].feature_importances_
+    importance = sorted([{"name":FEATURE_LABELS.get(k,k),"value":round(float(v*100),2)}
+                         for k,v in zip(BASE_FEATURES+TARGET_TIME_FEATURES+["step"],weights)],
+                        key=lambda r:-r["value"])[:10]
+    pred = predictions[winner]
+    spread = np.quantile(np.abs(y[valid]-pred[valid]),.9,axis=0)
+    baseline_mae = score(y[test:],baseline[test:])["mae"]
+    metrics = [dict(horizon=i+1,baseline_mae=score(y[test:,i],baseline[test:,i])["mae"],
+                    **score(y[test:,i],pred[test:,i])) for i in range(h)]
+    filename = f"v2_{city.pk}_{h}_{time.time_ns()}.joblib"
+    store = Path(settings.MODEL_DIR)
+    store.mkdir(parents=True, exist_ok=True)
+    joblib.dump(dict(model=final, scores=results, spread=spread, test=size,
+                     test_start=str(rows.index[test]), test_end=str(rows.index[-1])), store/filename, compress=3)
+    with transaction.atomic():
+        ForecastModel.objects.filter(city=city, horizon=h).update(is_active=False)
+        record = ForecastModel.objects.create(city=city, horizon=h, algorithm=winner, samples=len(rows),
+            artifact=filename, feature_importance=importance, metrics=metrics, baseline_mae=baseline_mae,
+            duration_ms=int((time.perf_counter()-started)*1000), **score(y[test:],pred[test:]))
+    cache.clear()
     return record
 
 
-def get_active_model(city: City, horizon: int = 24) -> ForecastModel | None:
-    return ForecastModel.objects.filter(city=city, horizon=horizon, is_active=True).order_by("-trained_at").first()
+def get_active_model(city, horizon=24):
+    return ForecastModel.objects.filter(city=city, horizon=horizon, is_active=True, artifact__startswith="v2_").first()
 
 
-def predict(city: City, horizon: int = 24, auto_train: bool = True) -> dict:
-    horizon = max(1, min(int(horizon), 48))
-    _p0 = time.time()
-    cache_key = f"forecast:{city.code}:{horizon}"
-    cached = cache.get(cache_key)
+def predict(city, horizon=24, auto_train=True):
+    start = time.perf_counter()
+    h = max(1,min(int(horizon),24))
+    origin = city_latest_time(city)
+    if not origin:
+        raise ValueError("请先同步数据")
+    record = get_active_model(city,h)
+    key = f"predict:{city.pk}:{h}:{origin.timestamp()}:{record.pk if record else 0}"
+    cached = cache.get(key)
     if cached:
         return cached
-
-    record = get_active_model(city, horizon)
-    artifact = None
-    if record is not None:
+    obj = None
+    if record and Path(record.artifact).name == record.artifact:
         try:
-            artifact = joblib.load(record.artifact)
+            obj = joblib.load(Path(settings.MODEL_DIR)/record.artifact)
         except Exception:
-            # 模型文件丢失或损坏（如迁移目录后绝对路径失效），自动重训练
-            logger.warning("模型文件不可用 %s，自动重新训练", record.artifact)
-            artifact = None
-
-    if artifact is None:
-        if not auto_train:
-            raise ValueError(f"{city.name} 尚未训练 {horizon} 小时预测模型")
-        record = train(city, horizon)
-        artifact = joblib.load(record.artifact)
-
-    if artifact["horizon"] < horizon:
-        raise ValueError("模型步长与请求不一致，请重新训练")
-
-    frame = build_dataset(city)
-    last = frame.iloc[-1]
-    last_time = pd.Timestamp(last["timestamp"])
-    steps = min(horizon, artifact["horizon"])
-
-    predicted, low, high, times = [], [], [], []
-    base_row = {name: float(last[name]) for name in BASE_FEATURES}
-    for step in range(1, steps + 1):
-        target_time = last_time + pd.Timedelta(hours=step)
-        row = dict(base_row)
-        row["t_hour_sin"] = float(np.sin(2 * np.pi * target_time.hour / 24))
-        row["t_hour_cos"] = float(np.cos(2 * np.pi * target_time.hour / 24))
-        row["t_weekday"] = target_time.dayofweek
-        row["t_is_weekend"] = int(target_time.dayofweek >= 5)
-        row["t_month"] = target_time.month
-        features = pd.DataFrame([row])[artifact["features"]]
-        value = float(np.expm1(artifact["models"][step - 1].predict(features)[0]))
-        value = max(0.0, min(500.0, value))
-        spread = 1.96 * artifact["residual_std"][step - 1]
-        predicted.append(round(value, 1))
-        low.append(round(max(0.0, value - spread), 1))
-        high.append(round(min(500.0, value + spread), 1))
-        times.append(target_time.strftime("%m-%d %H:%M"))
-
-    actual_frame = frame.tail(48)
-    peak = max(predicted) if predicted else 0
+            logger.warning("模型文件不可用，使用持续性基线")
+    if not obj and not auto_train:
+        raise ValueError(f"{city.name} 尚未训练 {h} 小时预测模型")
+    frame = air_frame(city, 96).set_index("timestamp").asfreq("h")
+    last = frame.index[-1]
+    predictions = np.repeat(frame.aqi.iloc[-1],h)
+    if obj and record.algorithm == DAILY:
+        predictions = frame.aqi.iloc[-24:].to_numpy()[:h]
+        if len(predictions) < h or not np.isfinite(predictions).all():
+            predictions = np.repeat(frame.aqi.iloc[-1],h)
+            obj = None
+    elif obj and obj["model"] is not None:
+        try:
+            row = build_dataset(city).set_index("timestamp").loc[[last]]
+            with threadpool_limits(limits=1):
+                predictions = obj["model"].predict(features(row,h))
+        except (KeyError,ValueError):
+            obj = None
+    predicted = np.round(np.clip(predictions,1,500),1).tolist()
+    ts = [last+timedelta(hours=i) for i in range(1,h+1)]
+    times = [v.strftime("%m-%d %H:%M") for v in ts]
+    model = dict(algorithm=PERSIST, samples=0, horizon=h, mae="—", rmse="—", r2="—",
+                 baseline_mae="—", improvement="—",trained_at="无可用模型或近期特征不全")
+    if obj:
+        model.update(id=record.id, algorithm=record.algorithm, samples=record.samples,
+            trained_at=timezone.localtime(record.trained_at).strftime("%Y-%m-%d %H:%M"),
+            mae=record.mae, rmse=record.rmse, r2=record.r2, baseline_mae=record.baseline_mae,
+            improvement=round((1-record.mae/record.baseline_mae)*100,1) if record.baseline_mae else "—")
+    spread = obj["spread"] if obj else np.zeros(h)
+    peak = max(predicted)
+    actual = frame.tail(48)
+    # 仅记录尚未发生的首发预测，重算不能改写历史。
+    if h == 24 and obj and origin <= timezone.now() < origin+timedelta(hours=1):
+        Prediction.objects.get_or_create(city=city,origin=origin,defaults={"values":predicted,"algorithm":model["algorithm"]})
     result = {
-        "city": {"id": city.id, "name": city.name, "code": city.code},
-        "model": {
-            "id": record.id,
-            "algorithm": record.algorithm,
-            "trained_at": timezone.localtime(record.trained_at).strftime("%Y-%m-%d %H:%M"),
-            "samples": record.samples,
-            "mae": record.mae,
-            "rmse": record.rmse,
-            "r2": record.r2,
-            "baseline_mae": record.baseline_mae,
-            "improvement": round((1 - record.mae / record.baseline_mae) * 100, 1) if record.baseline_mae else 0,
-            "horizon": record.horizon,
-        },
-        "actual": {
-            "times": [pd.Timestamp(value).strftime("%m-%d %H:%M") for value in actual_frame["timestamp"]],
-            "aqi": [int(value) for value in actual_frame["aqi"]],
-        },
-        "forecast": {
-            "times": times,
-            "aqi": predicted,
-            "low": low,
-            "high": high,
-            "levels": [
-                {"aqi": value, "level": aqi_level(value)["level"], "color": aqi_level(value)["color"]} for value in predicted
-            ],
-            "peak": round(peak, 1),
-            "peak_level": aqi_level(peak),
-            "avg": round(sum(predicted) / len(predicted), 1) if predicted else 0,
-        },
-        "metrics": record.metrics,
-        "feature_importance": record.feature_importance,
-        "prediction_duration_ms": int((time.time() - _p0) * 1000),
-        "training_duration_ms": record.duration_ms,
+        "city":{"id":city.id,"name":city.name,"code":city.code}, "model":model,
+        "origin":str(last), "stale": timezone.now() >= origin+timedelta(hours=2),
+        "actual":{"times":actual.index.strftime("%m-%d %H:%M").tolist(),
+                  "aqi":[None if pd.isna(v) else int(v) for v in actual.aqi]},
+        "forecast":{"times":times, "aqi":predicted,
+            "low":np.maximum(1, predictions-spread).round(1).tolist(),
+            "high":np.minimum(500, predictions+spread).round(1).tolist(),
+            "levels":[aqi_level(v) for v in predicted], "peak":peak, "peak_level":aqi_level(peak),
+            "avg":round(sum(predicted)/h,1)},
+        "scores":obj["scores"] if obj else [], "test_size":obj["test"] if obj else 0,
+        "metrics":record.metrics if obj else [], "feature_importance":record.feature_importance if obj else [],
+        "prediction_duration_ms":int((time.perf_counter()-start)*1000),
+        "training_duration_ms":record.duration_ms if obj else 0,
     }
-    cache.set(cache_key, result, 300)
+    cache.set(key,result,90)
     return result
-
-
-def history(city: City) -> list[dict]:
-    since = timezone.now() - timedelta(days=30)
-    return list(
-        ForecastModel.objects.filter(city=city, trained_at__gte=since).values(
-            "id", "algorithm", "horizon", "trained_at", "mae", "rmse", "r2", "baseline_mae", "samples", "is_active"
-        )
-    )

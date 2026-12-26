@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django.db.models import Q
 from django.utils import timezone
+from rest_framework.permissions import IsAdminUser
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -75,18 +76,18 @@ class CompareView(BaseAPIView):
         names = [item.strip() for item in request.query_params.get("cities", "").split(",") if item.strip()]
         if not names:
             names = list(City.objects.filter(is_active=True).values_list("name", flat=True)[:4])
-        hours = max(24, min(_as_int(request.query_params.get("hours"), 72), 168))
-        return Response(compare(names, hours))
+        hours = max(24, min(_as_int(request.query_params.get("hours"), 72), 2160))
+        return Response(compare(names[:6], hours))
 
 
 class AnalysisView(BaseAPIView):
     def get(self, request, kind):
         city = get_city(request.query_params.get("city"))
-        days = min(_as_int(request.query_params.get("days"), 30), 90)
+        days = max(1,min(_as_int(request.query_params.get("days"), 30), 90))
         if kind == "correlation":
             return Response(correlation(city, days))
         if kind == "pattern":
-            return Response(pattern(city, min(days, 30)))
+            return Response(pattern(city, days))
         if kind == "scatter":
             return Response(scatter(city, days))
         if kind == "quality":
@@ -95,14 +96,17 @@ class AnalysisView(BaseAPIView):
 
 
 class ForecastView(BaseAPIView):
+    def get_permissions(self):
+        return [IsAdminUser()] if self.request.method == "POST" else []
+
     def get(self, request):
         city = get_city(request.query_params.get("city"))
-        horizon = max(1, min(_as_int(request.query_params.get("hours"), 24), 48))
+        horizon = max(1, min(_as_int(request.query_params.get("hours"), 24), 24))
         return Response(forecast_engine.predict(city, horizon))
 
     def post(self, request):
         city = get_city(request.data.get("city"))
-        horizon = max(1, min(_as_int(request.data.get("hours"), 24), 48))
+        horizon = max(1, min(_as_int(request.data.get("hours"), 24), 24))
         record = forecast_engine.train(city, horizon)
         return Response(
             {
@@ -132,6 +136,7 @@ class ForecastHistoryView(BaseAPIView):
 
 
 class CityRemoveView(BaseAPIView):
+    permission_classes = [IsAdminUser]
     """撤销一个城市：软删除（标记 is_active=False），保留原始记录便于恢复。"""
 
     def post(self, request):
@@ -157,6 +162,7 @@ class CityRemoveView(BaseAPIView):
 
 
 class PlaceSearchView(BaseAPIView):
+    permission_classes = [IsAdminUser]
     """按地名检索全国任意城市、区县、乡镇。"""
 
     def get(self, request):
@@ -165,6 +171,7 @@ class PlaceSearchView(BaseAPIView):
 
 
 class PlaceAdoptView(BaseAPIView):
+    permission_classes = [IsAdminUser]
     """将一个地点接入监测库，并立即采集其小时级数据。"""
 
     def post(self, request):
@@ -191,6 +198,7 @@ class PlaceAdoptView(BaseAPIView):
 
 
 class SyncView(BaseAPIView):
+    permission_classes = [IsAdminUser]
     def post(self, request):
         days = max(1, min(_as_int(request.data.get("days"), 60), 92))
         names = request.data.get("cities") or []
@@ -234,7 +242,7 @@ class RecordsView(BaseAPIView):
         page_size = min(max(_as_int(request.query_params.get("page_size"), 15), 5), 100)
         level = request.query_params.get("level", "").strip()
 
-        queryset = AirQualityRecord.objects.filter(city=city)
+        queryset = AirQualityRecord.objects.exclude(source="legacy").filter(city=city)
         if level:
             queryset = queryset.filter(level=level)
         keyword = request.query_params.get("keyword", "").strip()
@@ -245,13 +253,13 @@ class RecordsView(BaseAPIView):
         start = (page - 1) * page_size
         rows = list(
             queryset.order_by("-timestamp").values(
-                "timestamp", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"
+                "timestamp", "source", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"
             )[start : start + page_size]
         )
         timestamps = [row["timestamp"] for row in rows]
         weather_map = {
             item["timestamp"]: item
-            for item in WeatherRecord.objects.filter(city=city, timestamp__in=timestamps).values(
+            for item in WeatherRecord.objects.exclude(source="legacy").filter(city=city, timestamp__in=timestamps).values(
                 "timestamp", "temperature", "humidity", "wind_speed", "precipitation"
             )
         }

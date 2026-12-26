@@ -25,14 +25,18 @@ def _load_env_file(path: Path) -> None:
 
 _load_env_file(BASE_DIR / ".env")
 
-SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-air-quality-analysis-system-2026",
-)
+from django.core.management.utils import get_random_secret_key
+
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+if not SECRET_KEY:
+    key_file = BASE_DIR / ".local" / "django-key"
+    key_file.parent.mkdir(exist_ok=True)
+    if not key_file.exists():
+        key_file.write_text(get_random_secret_key(), encoding="utf-8")
+    SECRET_KEY = key_file.read_text(encoding="utf-8")
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver").split(",")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -83,7 +87,7 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
-        "OPTIONS": {"timeout": 20},
+        "OPTIONS": {"timeout": 25, "transaction_mode": "IMMEDIATE"},
     }
 }
 
@@ -129,7 +133,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
-    "UNAUTHENTICATED_USER": None,
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
 }
 
 # 数据采集配置
@@ -147,11 +151,10 @@ MODEL_DIR = BASE_DIR / "media" / "models"
 AUTO_SYNC_MINUTES = int(os.environ.get("AUTO_SYNC_MINUTES", "60"))
 
 # 可选：接入大模型对智能问答结果做自然语言润色（不配置则使用本地规则引擎）
-LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
-# 知识类问题是否启用联网搜索（仅阿里云百炼兼容接口支持，可通过 .env 的 LLM_SEARCH=0 关闭）
-LLM_SEARCH = os.environ.get("LLM_SEARCH", "1").strip().lower() not in {"0", "false", "no"}
+LLM_API_KEY = os.getenv("LLM_API_KEY", "") if os.getenv("QWEN_FREE_CONFIRMED") == "1" else ""
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+LLM_MODEL = os.environ.get("LLM_MODEL", "qwen-plus")
+LLM_SEARCH = False
 
 LOGGING = {
     "version": 1,

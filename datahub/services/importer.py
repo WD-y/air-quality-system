@@ -12,7 +12,9 @@ from analytics.aqi import compute_aqi
 from analytics.cleaning import clean_air_quality, clean_weather
 from datahub.models import AirQualityRecord, City, SyncLog, WeatherRecord
 
-from . import open_meteo, synthetic
+from . import open_meteo
+from django.db import transaction
+from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
 TZ = ZoneInfo("Asia/Shanghai")
@@ -29,12 +31,8 @@ def fetch_city_rows(
     city: City,
     days: int,
     allow_network: bool = True,
-    allow_synthetic: bool = True,
 ) -> tuple[list[dict], list[dict], str, str]:
-    """只做耗时的网络抓取与降级判断，供线程池并发调用；不写数据库。
-
-    allow_synthetic=False 时网络失败不生成模拟数据，避免增量同步把已有真实数据覆盖成模拟值。
-    """
+    """网络失败保留原记录，不自动写入模拟数据。"""
     source = "Open-Meteo 公开接口"
     warning = ""
     air_rows: list[dict] = []
@@ -50,11 +48,7 @@ def fetch_city_rows(
             air_rows, weather_rows = [], []
 
     if not air_rows or not weather_rows:
-        if not allow_synthetic:
-            return [], [], "跳过", warning or "在线数据获取失败，本次跳过"
-        air_rows, weather_rows = synthetic.generate_city_data(city, days)
-        source = "离线模拟数据"
-        warning = f"在线数据获取失败，已切换离线模拟数据：{warning or '接口无数据'}"
+        return [], [], "跳过", warning or "在线数据为空，本次跳过"
     return air_rows, weather_rows, source, warning
 
 
@@ -71,6 +65,8 @@ def import_city(
     started = time.perf_counter()
     air_rows, weather_rows, source, warning = fetched or fetch_city_rows(city, days, allow_network)
 
+    if source == "跳过":
+        raise ValueError(warning)
     air_frame, air_stats = clean_air_quality(air_rows)
     weather_frame, weather_stats = clean_weather(weather_rows)
 
@@ -89,10 +85,12 @@ def import_city(
             "co": _num(row.co),
         }
         result = compute_aqi(values)
+        if not result["iaqi"] or (len(result["iaqi"]) < 6 and result["aqi"] <= 100):
+            continue
         aqi_values.append(result["aqi"])
         air_objects.append(
             AirQualityRecord(
-                city=city,
+                city=city, source="open-meteo",
                 timestamp=_to_aware(row.timestamp),
                 aqi=result["aqi"],
                 primary_pollutant=result["primary_pollutant"],
@@ -102,10 +100,10 @@ def import_city(
         )
 
     weather_objects = []
-    for row in weather_frame.itertuples(index=False):
+    for row in weather_frame.dropna(subset=["temperature", "wind_speed"]).itertuples(index=False):
         weather_objects.append(
             WeatherRecord(
-                city=city,
+                city=city, source="open-meteo",
                 timestamp=_to_aware(row.timestamp),
                 temperature=_num(row.temperature),
                 humidity=_num(row.humidity),
@@ -118,24 +116,33 @@ def import_city(
             )
         )
 
-    AirQualityRecord.objects.bulk_create(
-        air_objects,
-        batch_size=800,
-        update_conflicts=True,
-        unique_fields=["city", "timestamp"],
-        update_fields=["pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"],
-    )
-    WeatherRecord.objects.bulk_create(
-        weather_objects,
-        batch_size=800,
-        update_conflicts=True,
-        unique_fields=["city", "timestamp"],
-        update_fields=[
-            "temperature", "humidity", "pressure", "wind_speed", "wind_direction", "precipitation", "weather_code",
-            "boundary_layer_height",
-        ],
-    )
-
+    if not air_objects or not weather_objects:
+        raise ValueError("有效数据不足，保留原始数据")
+    with transaction.atomic():
+        # 监测归档优先，气象仍可独立更新。
+        monitored = set(AirQualityRecord.objects.filter(
+            city=city, source="archive", timestamp__gte=air_objects[0].timestamp
+        ).values_list("timestamp", flat=True))
+        air_objects = [row for row in air_objects if row.timestamp not in monitored]
+        AirQualityRecord.objects.bulk_create(
+            air_objects,
+            batch_size=800,
+            update_conflicts=True,
+            unique_fields=["city", "timestamp"],
+            update_fields=["source", "pm2_5", "pm10", "o3", "no2", "so2", "co", "aqi", "primary_pollutant", "level"],
+        )
+        WeatherRecord.objects.bulk_create(
+            weather_objects,
+            batch_size=800,
+            update_conflicts=True,
+            unique_fields=["city", "timestamp"],
+            update_fields=["source", 
+                "temperature", "humidity", "pressure", "wind_speed", "wind_direction", "precipitation", "weather_code",
+                "boundary_layer_height",
+            ],
+        )
+    
+    cache.clear()
     duration_ms = int((time.perf_counter() - started) * 1000)
     stats = {
         "air": air_stats,
@@ -146,7 +153,7 @@ def import_city(
     }
     SyncLog.objects.create(
         city=city,
-        source="open-meteo" if source.startswith("Open") else "synthetic",
+        source="open-meteo",
         finished_at=timezone.now(),
         duration_ms=duration_ms,
         records=len(air_objects) + len(weather_objects),
@@ -172,7 +179,6 @@ def import_all(
     city_names: list[str] | None = None,
     allow_network: bool = True,
     workers: int = 1,
-    allow_synthetic: bool = True,
 ) -> list[dict]:
     """同步全部启用城市；workers>1 时多线程并发抓取、主线程串行入库，避免并发写 SQLite。"""
     from concurrent.futures import ThreadPoolExecutor
@@ -188,6 +194,7 @@ def import_all(
 
     def store(city: City, fetched) -> None:
         if fetched[2] == "跳过":
+            SyncLog.objects.create(city=city, source="open-meteo", status="failed", message=fetched[3], finished_at=timezone.now())
             results.append({"city": city.name, "records": 0, "skipped": True, "warning": fetched[3]})
             return
         try:
@@ -205,7 +212,7 @@ def import_all(
 
     if workers <= 1 or len(city_list) <= 1:
         for city in city_list:
-            store(city, fetch_city_rows(city, days, allow_network, allow_synthetic))
+            store(city, fetch_city_rows(city, days, allow_network))
         return results
 
     batch_size = max(workers * 3, 4)
@@ -213,7 +220,7 @@ def import_all(
         for start in range(0, len(city_list), batch_size):
             chunk = city_list[start : start + batch_size]
             fetched_list = list(
-                pool.map(lambda item: fetch_city_rows(item, days, allow_network, allow_synthetic), chunk)
+                pool.map(lambda item: fetch_city_rows(item, days, allow_network), chunk)
             )
             for city, fetched in zip(chunk, fetched_list):
                 store(city, fetched)

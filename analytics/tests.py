@@ -8,12 +8,12 @@ from analytics.cleaning import clean_air_quality, clean_weather
 
 
 class IAQITest(SimpleTestCase):
-    """HJ 633-2012 线性内插与分档校验。"""
+    """HJ 633—2026 线性内插与分档校验。"""
 
     def test_linear_interpolation(self):
         self.assertEqual(iaqi(35, "pm2_5"), 50)
-        self.assertEqual(iaqi(55, "pm2_5"), 75)
-        self.assertEqual(iaqi(2, "co"), 50)
+        self.assertEqual(iaqi(55, "pm2_5"), 90)
+        self.assertEqual(iaqi(5, "co"), 50)
 
     def test_out_of_range_clipped(self):
         self.assertEqual(iaqi(9999, "pm2_5"), 500)
@@ -32,7 +32,7 @@ class IAQITest(SimpleTestCase):
 
     def test_compute_aqi_with_primary_pollutant(self):
         result = compute_aqi({"pm2_5": 55, "pm10": 50, "o3": 40, "no2": 20, "so2": 5, "co": 0.4})
-        self.assertEqual(result["aqi"], 75)
+        self.assertEqual(result["aqi"], 90)
         self.assertEqual(result["primary_pollutant"], "PM2.5")
         self.assertEqual(result["level"], "良")
 

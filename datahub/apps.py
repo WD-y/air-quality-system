@@ -35,8 +35,20 @@ class DatahubConfig(AppConfig):
         while True:
             try:
                 # 增量同步不生成模拟数据：网络失败时保留已有真实数据，避免被覆盖
-                import_all(days=2, workers=2, allow_synthetic=False)
+                from datahub.models import SyncLog
+                from datahub.services.public_data import import_day
+                from datetime import timedelta
+                from django.utils import timezone
+
+                day = timezone.localdate() - timedelta(days=1)
+                if not SyncLog.objects.filter(source="archive", status="success", message__startswith=str(day)).exists():
+                    try:
+                        import_day(day)
+                    except Exception as exc:
+                        SyncLog.objects.create(source="archive", status="failed", message=str(exc)[:180])
+                import_all(days=2, workers=2, city_names=["北京","上海","广州","深圳","成都","武汉","杭州","长沙","怀化","宜宾"])
                 cache.clear()
-            except Exception:  # 网络异常不中断自动同步
-                pass
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("自动同步未完成")
             time.sleep(minutes * 60)

@@ -31,7 +31,7 @@ class APISmokeTest(TestCase):
                 air_rows.append(
                     AirQualityRecord(
                         city=city,
-                        timestamp=stamp,
+                        timestamp=stamp, source="open-meteo",
                         pm2_5=pm2_5,
                         pm10=pm2_5 * 2,
                         o3=60.0,
@@ -46,7 +46,7 @@ class APISmokeTest(TestCase):
                 weather_rows.append(
                     WeatherRecord(
                         city=city,
-                        timestamp=stamp,
+                        timestamp=stamp, source="open-meteo",
                         temperature=18.0 + index % 8,
                         humidity=50.0 + index % 20,
                         pressure=1008.0,
@@ -85,9 +85,9 @@ class APISmokeTest(TestCase):
         ratios = [item["ratio"] for item in payload["pollutants"] if item["ratio"]]
         self.assertTrue(all(value >= 0 for value in ratios))
 
-    def test_overview_unknown_city_falls_back(self):
+    def test_unknown_city_is_not_substituted(self):
         payload = self.client.get("/api/overview/", {"city": "不存在市"}).json()
-        self.assertIn(payload["city"]["name"], {"测试市", "对照市"})
+        self.assertIn("detail", payload)
 
     def test_compare_api(self):
         payload = self.client.get("/api/compare/", {"cities": "测试市,对照市", "hours": 48}).json()

@@ -22,9 +22,10 @@ class City(models.Model):
 
 
 class AirQualityRecord(models.Model):
-    """逐小时空气质量监测记录（Open-Meteo 公开数据 / 离线模拟）"""
+    """逐小时空气质量监测记录（Open-Meteo 模型估算或监测归档）"""
 
     city = models.ForeignKey(City, on_delete=models.CASCADE, related_name="air_records")
+    source = models.CharField("来源", max_length=20, default="legacy")
     timestamp = models.DateTimeField("时间", db_index=True)
     pm2_5 = models.FloatField("PM2.5", null=True)
     pm10 = models.FloatField("PM10", null=True)
@@ -33,7 +34,7 @@ class AirQualityRecord(models.Model):
     so2 = models.FloatField("SO₂", null=True)
     co = models.FloatField("CO", null=True, help_text="单位 mg/m³")
     aqi = models.IntegerField("AQI", default=0)
-    primary_pollutant = models.CharField("首要污染物", max_length=16, blank=True)
+    primary_pollutant = models.CharField("首要污染物", max_length=32, blank=True)
     level = models.CharField("污染等级", max_length=8, blank=True)
 
     class Meta:
@@ -52,6 +53,7 @@ class WeatherRecord(models.Model):
     """逐小时气象记录"""
 
     city = models.ForeignKey(City, on_delete=models.CASCADE, related_name="weather_records")
+    source = models.CharField("来源", max_length=20, default="legacy")
     timestamp = models.DateTimeField("时间", db_index=True)
     temperature = models.FloatField("气温(℃)", null=True)
     humidity = models.FloatField("相对湿度(%)", null=True)
@@ -100,3 +102,12 @@ class SyncLog(models.Model):
 
     def __str__(self):
         return f"{self.city.name if self.city else '批量'} {self.status} {self.started_at:%m-%d %H:%M}"
+
+
+class Bulletin(models.Model):
+    url = models.URLField(unique=True)
+    title = models.CharField(max_length=200)
+    published = models.DateField()
+    pm25 = models.FloatField()
+    pm10 = models.FloatField()
+    fetched = models.DateTimeField(auto_now=True)

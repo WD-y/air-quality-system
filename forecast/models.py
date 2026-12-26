@@ -28,3 +28,14 @@ class ForecastModel(models.Model):
 
     def __str__(self):
         return f"{self.city.name} {self.algorithm} h={self.horizon} MAE={self.mae:.2f}"
+
+
+class Prediction(models.Model):
+    city = models.ForeignKey(City, on_delete=models.CASCADE)
+    origin = models.DateTimeField()
+    issued = models.DateTimeField(auto_now_add=True)
+    values = models.JSONField()
+    algorithm = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["city", "origin"], name="forecast_origin")]

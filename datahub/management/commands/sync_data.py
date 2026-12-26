@@ -7,12 +7,11 @@ from datahub.services.importer import import_all
 
 
 class Command(BaseCommand):
-    help = "采集城市空气质量与气象数据（在线抓取，失败时自动使用离线模拟数据）"
+    help = "采集城市空气质量与气象数据（在线抓取，失败时保留原数据）"
 
     def add_arguments(self, parser):
         parser.add_argument("--days", type=int, default=60, help="采集最近多少天的逐小时数据")
         parser.add_argument("--cities", type=str, default="", help="城市名称，逗号分隔，默认全部")
-        parser.add_argument("--offline", action="store_true", help="强制使用离线模拟数据")
         parser.add_argument("--workers", type=int, default=6, help="并发抓取的线程数，1 表示串行")
 
     def handle(self, *args, **options):
@@ -25,11 +24,12 @@ class Command(BaseCommand):
         results = import_all(
             days=days,
             city_names=names or None,
-            allow_network=not options["offline"],
             workers=max(1, options["workers"]),
         )
         for item in results:
-            if item.get("error"):
+            if item.get("skipped"):
+                self.stdout.write(self.style.WARNING(item["city"]+" "+item["warning"]))
+            elif item.get("error"):
                 self.stdout.write(self.style.ERROR(f"  {item['city']}: 失败 {item['error']}"))
             else:
                 self.stdout.write(

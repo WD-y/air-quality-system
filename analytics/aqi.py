@@ -1,16 +1,20 @@
-"""空气质量指数（AQI）计算，参照 HJ 633-2012《环境空气质量指数(AQI)技术规定》。"""
+"""空气质量指数（AQI）计算，参照 HJ 633—2026 表3，实时报《环境空气质量指数(AQI)技术规定》。"""
 
 from __future__ import annotations
 
-# (浓度限值, IAQI 限值)，浓度单位：CO 为 mg/m³，其余为 μg/m³
-IAQI_BREAKPOINTS: dict[str, list[tuple[float, int]]] = {
-    "pm2_5": [(0, 0), (35, 50), (75, 100), (115, 150), (150, 200), (250, 300), (350, 400), (500, 500)],
-    "pm10": [(0, 0), (50, 50), (150, 100), (250, 150), (350, 200), (420, 300), (500, 400), (600, 500)],
-    "so2": [(0, 0), (50, 50), (150, 100), (475, 150), (800, 200), (1600, 300), (2100, 400), (2620, 500)],
-    "no2": [(0, 0), (40, 50), (80, 100), (180, 150), (280, 200), (565, 300), (750, 400), (940, 500)],
-    "co": [(0, 0), (2, 50), (4, 100), (14, 150), (24, 200), (36, 300), (48, 400), (60, 500)],
-    "o3": [(0, 0), (100, 50), (160, 100), (215, 150), (265, 200), (800, 300)],
+import math
+from decimal import Decimal
+
+# CO 使用 mg/m³，其他项目使用 μg/m³。小时颗粒物沿用表3日均断点。
+LIMITS = {
+    "pm2_5": [0,35,60,115,150,250,350,500],
+    "pm10": [0,50,120,250,350,420,500,600],
+    "so2": [0,150,500,650,800],
+    "no2": [0,100,200,700,1200,2340,3090,3840],
+    "co": [0,5,10,35,60,90,120,150],
+    "o3": [0,160,200,300,400,800,1000,1200],
 }
+IAQI_BREAKPOINTS = {key: list(zip(values, [0,50,100,150,200,300,400,500])) for key, values in LIMITS.items()}
 
 POLLUTANT_LABELS = {
     "pm2_5": "PM2.5",
@@ -40,12 +44,13 @@ def iaqi(concentration: float | None, pollutant: str) -> float | None:
     points = IAQI_BREAKPOINTS.get(pollutant)
     if not points:
         return None
+    concentration = round(Decimal(str(concentration)), 1 if pollutant == "co" else 0)
     upper = points[-1]
     if concentration >= upper[0]:
         return float(upper[1])
     for (c_low, i_low), (c_high, i_high) in zip(points, points[1:]):
         if c_low <= concentration <= c_high:
-            return round((i_high - i_low) / (c_high - c_low) * (concentration - c_low) + i_low)
+            return math.ceil((concentration - c_low) * (i_high - i_low) / (c_high - c_low)) + i_low
     return 0.0
 
 
@@ -74,8 +79,7 @@ def compute_aqi(values: dict[str, float | None]) -> dict:
     aqi_value = round(max(iaqi_values.values()))
     primary = ""
     if aqi_value > 50:
-        primary_key = max(iaqi_values, key=iaqi_values.get)
-        primary = POLLUTANT_LABELS[primary_key]
+        primary = "、".join(POLLUTANT_LABELS[k] for k, v in iaqi_values.items() if v == aqi_value)
     level_info = aqi_level(aqi_value)
     return {
         "aqi": int(aqi_value),

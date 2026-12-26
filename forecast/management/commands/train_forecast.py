@@ -29,7 +29,7 @@ class Command(BaseCommand):
         tasks = []
         for city in cities:
             if options["skip_trained"] and ForecastModel.objects.filter(
-                city=city, horizon=hours, is_active=True
+                city=city, horizon=hours, is_active=True, artifact__startswith="v2_"
             ).exists():
                 self.stdout.write(f"{city.name}: 已存在模型，跳过")
                 continue

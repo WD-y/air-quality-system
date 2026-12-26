@@ -122,6 +122,10 @@ def adopt_place(
         created = True
 
     result = None
+    if not city.is_active:
+        city.is_active = True
+        city.save(update_fields=["is_active"])
+        refresh = True
     if created or refresh:
         result = import_city(city, days=days, allow_network=True)
     return {"city": city, "created": created, "result": result}
