@@ -11,7 +11,13 @@ def site_context(request):
     groups: dict[str, list] = {}
     for city in cities:
         groups.setdefault(city["province"] or "其他", []).append(city)
+    from core.models import Profile
+    from assistant.llm import is_configured
+    profile = Profile.objects.filter(user=request.user).first() if request.user.is_authenticated else None
     return {
+        "qwen": is_configured(),
+        "prefs": {"home":profile.home,"audience":profile.audience,"favorites":profile.favorites,
+                  "threshold":profile.threshold} if profile else {},
         "site_name": "城市空气质量与气象数据分析及预测系统",
         "city_options": cities,
         "city_groups": [{"province": k, "cities": v} for k, v in groups.items()],

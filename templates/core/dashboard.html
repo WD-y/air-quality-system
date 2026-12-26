@@ -1,171 +1,50 @@
 {% extends "base.html" %}
-{% load static %}
-
-{% block title %}总览大屏{% endblock %}
-{% block page_title %}城市空气质量总览{% endblock %}
-{% block page_sub %}实时监测 · 多城市对比 · 24 小时预测预警{% endblock %}
-
-{% block pre_content %}
-<!-- Hero Banner（参考大连旅游风格） -->
-<section class="hero">
-  <div class="hero-banner">
-    <div class="hero-overlay"></div>
-    <div class="hero-content">
-      <span class="hero-tag">AIR QUALITY · 实时监测</span>
-      <h1 class="hero-title">城市空气质量<br>智能分析与预测平台</h1>
-      <p class="hero-desc">汇聚全国数百个城市的空气质量与气象数据，提供实时监测、趋势分析、GBDT 预测及 AI 智能问答，助力环境治理与公众健康。</p>
-      <div class="hero-stats">
-        <div class="hero-stat"><strong>360+</strong><span>覆盖城市</span></div>
-        <div class="hero-stat"><strong>60天</strong><span>历史数据</span></div>
-        <div class="hero-stat"><strong>24h</strong><span>预测前瞻</span></div>
-        <div class="hero-stat"><strong>GBDT</strong><span>机器学习</span></div>
-      </div>
-    </div>
-  </div>
-</section>
-{% endblock %}
-
+{% block title %}首页{% endblock %}
 {% block content %}
-<div class="page-header">
-  <h1>全国城市空气质量总览</h1>
-  <p>实时监测 · 多城市对比 · 24 小时预测预警</p>
+<div id="dashboardApp" v-cloak>{% verbatim %}
+<div class="heading">
+  <h1>{{ city }} <span class="headsmall">空气概览</span></h1>
+  <small v-if="d">{{ d.current.source==='archive'?'城市监测归档':'Open-Meteo 模型估算' }} · 数据截至 {{ d.updated_at }}（北京时间）</small>
+  <div class="quick"><button v-for="c in favorites" class="chip" @click="go(c)">{{ c }}</button></div>
 </div>
-
-<div class="content">
-<div id="dashboardApp">
-{% verbatim %}
-  <div class="grid">
-    <section class="card col-4">
-      <div class="card-head">
-        <div class="card-title">实时空气质量<span class="card-sub">{{ city }} · {{ data.data_range?.start?.slice(5, 16) }} ~ {{ data.data_range?.end?.slice(5, 16) }}</span></div>
-        <span class="card-tag" v-if="data">更新 {{ data.updated_at.slice(5) }}</span>
-      </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>正在加载监测数据</div>
-      <div v-else-if="error" class="empty">{{ error }}</div>
-      <div v-else class="aqi-hero">
-        <div ref="gauge" class="aqi-gauge"></div>
-        <div class="aqi-meta">
-          <div class="level-pill" :style="{ color: data.current.color }"><i></i>{{ data.current.level }}</div>
-          <div class="aqi-note">首要污染物 · <b style="color:#2b6cb0">{{ data.current.primary_pollutant }}</b></div>
-          <div class="aqi-delta">
-            较 24 小时前
-            <b :class="data.current.delta > 0 ? 'up' : (data.current.delta < 0 ? 'down' : '')">
-              {{ data.current.delta > 0 ? '+' : '' }}{{ data.current.delta }}
-            </b>
-          </div>
-          <div class="aqi-note">{{ data.current.advice }}</div>
-        </div>
-      </div>
-    </section>
-
-    <section class="card col-5">
-      <div class="card-head">
-        <div class="card-title">六项污染物浓度<span class="card-sub">占标率对比 · {{ data.data_range?.start?.slice(5, 16) }} ~ {{ data.data_range?.end?.slice(5, 16) }}</span></div>
-        <span class="card-tag">实时</span>
-      </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
-      <div v-else class="pollutant-grid">
-        <div class="pollutant" v-for="item in data.pollutants" :key="item.key">
-          <div class="pollutant-top">
-            <span class="pollutant-name">{{ item.name }}</span>
-            <span class="pollutant-ratio">{{ item.ratio }}%</span>
-          </div>
-          <div class="pollutant-value">{{ item.value === null ? '--' : item.value }}<small>{{ item.unit }}</small></div>
-          <div class="mini-bar">
-            <i :class="{ 'is-warn': item.ratio > 60 && item.ratio <= 100, 'is-bad': item.ratio > 100 }"
-               :style="{ width: Math.min(100, item.ratio) + '%' }"></i>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="card col-3">
-      <div class="card-head">
-        <div class="card-title">气象条件<span class="card-sub">{{ city }} · {{ data.data_range?.start?.slice(5, 16) }} ~ {{ data.data_range?.end?.slice(5, 16) }}</span></div>
-      </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
-      <div v-else-if="data.weather">
-        <div class="weather-main">
-          <span class="weather-icon" v-html="weatherIcon"></span>
-          <div>
-            <div class="weather-temp">{{ data.weather.temperature }}<sup>℃</sup></div>
-            <div class="weather-desc">{{ weatherText }} · 风 {{ windText }}</div>
-          </div>
-        </div>
-        <div class="weather-grid">
-          <div class="weather-item"><span>相对湿度</span><strong>{{ data.weather.humidity }}<em>%</em></strong></div>
-          <div class="weather-item"><span>风速</span><strong>{{ data.weather.wind_speed }}<em>m/s</em></strong></div>
-          <div class="weather-item"><span>气压</span><strong>{{ data.weather.pressure }}<em>hPa</em></strong></div>
-          <div class="weather-item"><span>边界层高度</span><strong>{{ data.weather.boundary_layer_height }}<em>m</em></strong></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="card col-8">
-      <div class="card-head">
-        <div class="card-title">AQI 与污染物趋势<span class="card-sub">近 {{ trendRange }}h · {{ data.data_range?.start?.slice(5, 16) }} ~ {{ data.data_range?.end?.slice(5, 16) }}</span></div>
-        <div class="segmented">
-          <button v-for="item in [24, 48, 72]" :key="item"
-                  :class="{ 'is-active': trendRange === item }" @click="changeRange(item)">{{ item }}h</button>
-        </div>
-      </div>
-      <div class="chart h-300" ref="trend"></div>
-    </section>
-
-    <section class="card col-4">
-      <div class="card-head">
-        <div class="card-title">全国城市空气质量排名<span class="card-sub" v-if="data">共 {{ data.ranking.length }} 城 · 近 24h 均值</span></div>
-        <span class="card-tag">AQI 升序</span>
-      </div>
-      <div class="rank-list" v-if="data">
-        <div class="rank-row" v-for="(item, index) in data.ranking" :key="item.city"
-             :class="{ 'is-current': item.city === city }" @click="switchCity(item.city)">
-          <span class="rank-index">{{ index + 1 }}</span>
-          <span class="rank-name">{{ item.city }}</span>
-          <span class="rank-bar"><i :style="{ width: Math.min(100, item.aqi / 2) + '%', background: item.color }"></i></span>
-          <span class="rank-aqi" :style="{ color: item.color }">{{ item.aqi }}</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="card col-6">
-      <div class="card-head">
-        <div class="card-title">未来 24 小时预测<span class="card-sub">GBDT · {{ forecast.model?.trained_at }} 训练</span></div>
-        <a class="btn btn-ghost btn-sm" href="/forecast/">查看详情</a>
-      </div>
-      <div v-if="forecastLoading" class="chart-loading"><span class="spinner"></span>模型计算中</div>
-      <div v-else-if="forecastError" class="empty">{{ forecastError }}</div>
-      <template v-else-if="forecast">
-        <div class="chart h-200" ref="forecastChart"></div>
-        <div class="kpi-foot" style="margin-top:10px">
-          预测峰值 <b :style="{ color: forecast.forecast.peak_level.color }">{{ forecast.forecast.peak }}</b>
-          （{{ forecast.forecast.peak_level.level }}），24h 平均 {{ forecast.forecast.avg }} ·
-          模型 MAE {{ forecast.model.mae }}
-        </div>
-      </template>
-    </section>
-
-    <section class="card col-3">
-      <div class="card-head">
-        <div class="card-title">污染等级分布<span class="card-sub">近 7 天 · {{ data.data_range?.start?.slice(5, 10) }} ~ {{ data.data_range?.end?.slice(5, 10) }}</span></div>
-      </div>
-      <div class="chart h-200" ref="distribution"></div>
-      <div class="kpi-foot" v-if="data">近 7 天优良时长占比
-        <b>{{ goodRatio }}%</b>（{{ data.summary.good_hours }} / 168 小时）
-      </div>
-    </section>
-
-    <section class="card col-3">
-      <div class="card-head">
-        <div class="card-title">日均 AQI<span class="card-sub">近 7 天 · {{ data.data_range?.start?.slice(5, 10) }} ~ {{ data.data_range?.end?.slice(5, 10) }}</span></div>
-      </div>
-      <div class="chart h-200" ref="daily"></div>
-      <div class="kpi-foot" v-if="data">24h 平均 {{ data.summary.avg_aqi }} · 峰值 {{ data.summary.max_aqi }}</div>
-    </section>
-  </div>
-{% endverbatim %}
+<div v-if="error" class="card empty">{{ error }}</div>
+<div v-else-if="!d" class="chart-loading">正在读取城市数据…</div>
+<div class="grid home" v-else>
+  <section class="sky col-8">
+    <div class="eyebrow">AIR QUALITY INDEX　/　空气质量指数</div>
+    <div class="air-number">{{ d.current.aqi }} <b><i :style="{background:d.current.color}"></i>{{ d.current.level }}</b></div>
+    <div class="caption">首要污染物　<strong>{{ d.current.primary_pollutant }}</strong>
+      <span v-if="d.current.delta!=null">　·　较昨日同时 {{ d.current.delta>0?'+':'' }}{{ d.current.delta }}</span>
+    </div>
+    <div class="meteo"><div v-for="f in fields"><small>{{ f[1] }}</small><strong>{{ d.weather[f[0]] ?? '—' }}<em v-if="d.weather[f[0]]!=null">{{ f[2] }}</em></strong></div></div>
+  </section>
+  <section class="card plan col-4">
+    <div class="card-head"><div class="card-title">出行参考</div><a class="card-tag" href="/account/">{{ group }} ↗</a></div>
+    <h2>{{ recommendation }}</h2>
+    <p>{{ d.current.advice }}。{{ extra }}</p>
+    <div v-if="best" class="window"><span>预测较低时段</span><strong>{{ best }}</strong></div>
+    <div class="window" v-else>{{ reason }}</div>
+    <a href="/assistant/" class="text-link">向智能助手提问　→</a>
+  </section>
+  <section class="card col-8">
+    <div class="card-head"><div class="card-title">空气质量趋势 <span class="card-sub">AQI · 逐小时</span></div>
+    <div class="segmented"><button v-for="n in [24,72,168]" :class="{'is-active':range===n}" @click="range=n;draw()">{{ n===168?'7 天':n+' 小时' }}</button></div></div>
+    <div class="chart h-260" ref="trend"></div>
+  </section>
+  <section class="card col-4">
+    <div class="card-head"><div class="card-title">污染物浓度</div><a class="text-link" href="/analysis/">深入分析 ↗</a></div>
+    <div class="poll" v-for="p in d.pollutants"><strong>{{ p.name }}</strong><div><i :style="{width:Math.min(p.ratio,100)+'%',background:p.ratio>100?'#e98948':'#21a799'}"></i></div><span>{{ p.value??'—' }} <small>{{ p.unit }}</small></span></div>
+    <small>横条为浓度相对 IAQI 100 断点的比例</small>
+  </section>
+  <section class="card col-8">
+    <div class="card-head"><div class="card-title">未来 24 小时 <span class="card-sub">{{ f?.model.algorithm }}</span></div><a href="/forecast/" class="text-link">预测评估 ↗</a></div>
+    <div v-if="f&&!f.stale" class="chart h-260" ref="future"></div><div v-else class="empty">{{ reason }}</div>
+  </section>
+  <section class="card col-4"><div class="card-head"><div class="card-title">近 7 天空气质量</div><a class="text-link" href="/map/">全国地图 ↗</a></div>
+    <div class="week"><b>{{ Math.round(d.summary.good_hours/d.summary.records_7d*100) }}%</b> 优良时长 · {{ d.summary.good_hours }}/{{ d.summary.records_7d }} 个有效小时</div>
+    <div class="chart" style="height:185px" ref="daily"></div><small>小时 AQI 的日均值 · 缺失时段未计入</small>
+  </section>
 </div>
-</div>
+{% endverbatim %}</div>
 {% endblock %}
-
-{% block scripts %}<script src="{% static 'js/dashboard.js' %}?v=20261123a"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/dashboard.js"></script>{% endblock %}

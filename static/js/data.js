@@ -5,7 +5,7 @@
       return {
         city: AirApp.city(),
         cities: [],
-        syncDays: 30,
+        syncDays: 30, staff:viewer.staff, stats:{}, progress:"",
         syncing: false,
         syncResults: [],
         quality: null,
@@ -77,6 +77,7 @@
       async loadLogs() {
         try {
           const result = await AirApp.api("/api/sync/logs/");
+          this.stats = result;
           this.logs = result.logs || [];
         } catch (error) {
           this.logs = [];
@@ -103,21 +104,29 @@
         this.level = value;
         this.loadRecords(1);
       },
-      async sync(allCities) {
+      async sync(allCities,kind="weather") {
         if (this.syncing) return;
-        this.syncing = true;
+        this.syncing = true;this.progress="正在启动";
         AirApp.toast(
           allCities ? "正在采集全部城市近 " + this.syncDays + " 天数据..." : "正在采集 " + this.city + " 数据...",
           "info"
         );
         try {
-          const result = await AirApp.post("/api/sync/", {
+          await AirApp.post("/api/sync/", {kind,
             days: this.syncDays,
             cities: allCities ? [] : [this.city],
           });
-          this.syncResults = result.results || [];
+          let result;
+          do{
+            await new Promise(resolve=>setTimeout(resolve,1000));
+            result=await AirApp.api("/api/sync/");
+            this.progress=result.progress+" / "+result.total;
+          }while(result.running);
+          this.syncResults=result.results;
+          if(result.error)throw new Error(result.error);
+          const failed=this.syncResults.filter(r=>r.skipped||r.error).length;
           const total = this.syncResults.reduce((sum, item) => sum + (item.records || 0), 0);
-          AirApp.toast("采集完成，共写入 " + total + " 条记录", "success");
+          AirApp.toast("写入 "+total+" 条，失败 "+failed+" 项",failed?"error":"success");
           await this.loadAll();
           window.dispatchEvent(new CustomEvent("data-synced", { detail: this.city }));
         } catch (error) {

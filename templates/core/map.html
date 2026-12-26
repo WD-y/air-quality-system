@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}全国空气质量{% endblock %}
+{% block page_title %}全国空气地图{% endblock %}
+{% block page_sub %}同一时段对比 · 点击省份查看本省，点击城市圆点查看详情{% endblock %}
+{% block content %}
+<div id="atlas" v-cloak>{% verbatim %}
+<div class="wallhead" v-if="dark"><span>AIR SENSE　/　CHINA</span><h1>全国城市空气质量监测</h1>
+<div>{{ clock }}　<button class="chip" @click="full">全屏</button></div></div>
+<div class="maptools">
+  <select v-model="province" aria-label="省份"><option value="">全国</option><option v-for="s in provinces">{{ s }}</option></select>
+  <div class="segmented"><button v-for="(label,key) in labels" :class="{'is-active':key===metric}" @click="metric=key">{{ label }}</button></div>
+  <select v-model.number="offset" aria-label="时间窗口"><option :value="0">最近 24 小时</option><option :value="1">前一时段</option><option :value="2">前两时段</option><option :value="7">一周前同期</option></select>
+  <small>截至 {{ rows[0]?.end }} · 归档与接口估算 · 有效 ≥ 18 小时</small>
+</div>
+<div class="atlas-layout">
+  <section class="card overviewbox">
+    <h3>{{ province||"全国" }}概览</h3>
+    <div class="stat"><span>统计城市</span><strong>{{ list.length }}</strong></div>
+    <div class="stat"><span>均值在优良区间</span><strong>{{ ratio }}%</strong></div>
+    <div class="stat"><span>城市平均 AQI</span><strong>{{ mean }}</strong></div>
+    <h3>城市均值分布</h3>
+    <div class="bin" v-for="(n,i) in bins"><i :style="{background:colors[i]}"></i>{{ n }}<b>{{ list.filter(r=>r.level===n).length }}</b></div>
+  </section>
+  <section class="card geobox"><div ref="geo" class="geo"></div>
+    <div class="mapfoot">{{ error || (list.length ? '圆点显示 '+ labels[metric] +' · 拖拽或滚轮缩放':'暂无符合条件的数据') }}<button class="chip" @click="reset">返回全国</button></div>
+    <small>边界来源 · DataV.GeoAtlas / 高德开放平台，仅用于课程学习</small>
+  </section>
+  <section class="card rankbox">
+    <h3>城市排行</h3>
+    <div class="segmented"><button v-for="t in ['低值','高值','AQI 改善']" @click="mode=t" :class="{'is-active':mode===t}">{{ t }}</button></div>
+    <div class="rankscroll">
+    <button v-for="(item,i) in ordered" class="entry" @click="pick(item.city)" :class="{chosen:item.city===city}">
+      <small>{{ i+1 }}</small><span>{{ item.city }}</span><b>{{ mode==='AQI 改善'?item.change:item[metric] }}</b>
+    </button>
+    </div>
+  </section>
+</div>
+<div class="grid" v-if="selected">
+<section class="card col-4">
+  <div class="card-head"><h3>{{ city }} · 24h 均值</h3><a :href="'/?city='+encodeURIComponent(city)" class="text-link">城市详情 ↗</a></div>
+  <div class="week"><b>{{ selected.aqi }}</b> AQI　{{ selected.level }}</div>
+  <p>PM2.5　{{ selected.pm25 }}　·　PM10　{{ selected.pm10 }} μg/m³</p>
+  <small>较上个时段降低 {{ selected.change ?? '—' }} AQI · {{ selected.count }} 个有效小时</small>
+</section>
+<section class="card col-8"><h3>{{ city }} · {{ offset?'历史趋势':'历史与预测' }} <small>{{ offset?'':info }}</small></h3><div style="height:164px" ref="trend"></div></section>
+</div>
+{% endverbatim %}</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/map.js"></script>{% endblock %}

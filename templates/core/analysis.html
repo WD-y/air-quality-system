@@ -21,6 +21,13 @@
       </div>
     </section>
 
+    <section class="card col-12">
+      <div class="card-head"><div class="card-title">多城市对比 <span class="card-sub">按北京时间对齐 · 监测归档及模型估算</span></div>
+      <div class="segmented"><button v-for="(label,k) in {aqi:'AQI',pm2_5:'PM2.5',pm10:'PM10',o3:'O₃'}" :class="{'is-active':metric===k}" @click="metric=k;compare()">{{ label }}</button></div></div>
+      <el-select v-model="selected" filterable multiple :multiple-limit="6" @change="compare" placeholder="搜索城市，最多 6 个" style="max-width:580px"><el-option v-for="n in names" :key="n" :value="n" :label="n"></el-option></el-select>
+      <div class="chart h-260" ref="compare"></div>
+      <small>有效样本月均 AQI（非完整月不作同比）　<span v-for="m in pattern.months">{{ m.month }} 为 {{ m.mean }} · {{ m.count }} 小时　</span></small>
+    </section>
     <section class="card kpi col-3">
       <div class="kpi-label"><i>A</i>区间平均 AQI</div>
       <div class="kpi-value">{{ quality ? quality.avg_aqi : '--' }}<small>AQI</small></div>
@@ -63,11 +70,11 @@
         <div class="method-list" style="margin-top:16px">
           <div class="method-item">
             <i>1</i>
-            <div><strong>清洗流程</strong><p>去重 → 缺失时次补齐 → 物理越界剔除 → 滑动中位数修正突刺 → 线性插值，确保小时序列连续可靠。</p></div>
+            <div><strong>清洗流程</strong><p>去重 → 缺失时次补齐 → 物理越界剔除 → 向前填充至多 2 小时。保留真实峰值和长时间断档。</p></div>
           </div>
           <div class="method-item">
             <i>2</i>
-            <div><strong>AQI 计算</strong><p>依据 HJ 633-2012 对六项污染物分别计算 IAQI 后取最大值，并识别首要污染物与污染等级。</p></div>
+            <div><strong>AQI 计算</strong><p>接口估算依据 HJ 633—2026 对六项污染物分别计算 IAQI 后取最大值，并识别首要污染物与污染等级。</p></div>
           </div>
           <div class="method-item">
             <i>3</i>
@@ -97,7 +104,7 @@
     <section class="card col-6">
       <div class="card-head">
         <div class="card-title">风速与 PM2.5 关系<span class="card-sub">散点 · {{ scatterData.data_range?.start?.slice(5, 10) }} ~ {{ scatterData.data_range?.end?.slice(5, 10) }}</span></div>
-        <span class="card-tag">粒径越大越污染</span>
+        <span class="card-tag">点的颜色表示 AQI 等级</span>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
       <div v-else class="chart h-260" ref="scatter"></div>
@@ -105,7 +112,7 @@
 
     <section class="card col-6">
       <div class="card-head">
-        <div class="card-title">日均 AQI 日历<span class="card-sub">近 {{ days }} 天 · {{ pattern.data_range?.start?.slice(5, 10) }} ~ {{ pattern.data_range?.end?.slice(5, 10) }}</span></div>
+        <div class="card-title">小时 AQI 均值日历<span class="card-sub">近 {{ days }} 天 · {{ pattern.data_range?.start?.slice(5, 10) }} ~ {{ pattern.data_range?.end?.slice(5, 10) }}</span></div>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
       <div v-else class="chart h-260" ref="calendar"></div>
@@ -115,4 +122,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="{% static 'js/analysis.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="/static/vendor/element.min.js"></script><script src="{% static 'js/analysis.js' %}"></script>{% endblock %}

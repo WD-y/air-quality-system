@@ -9,12 +9,20 @@
 <div id="dataApp">
 {% verbatim %}
   <div class="grid">
+    <section class="card col-12">
+      <div class="card-head"><div class="card-title">公开数据采集 <span class="card-sub">Requests + BeautifulSoup · CSV · REST API</span></div>
+        <button v-if="staff" :disabled="syncing" @click="sync(true,'public')" class="btn btn-primary">抓取公告和昨日监测数据</button>
+        <span v-else class="card-tag">只读视图 · 采集需管理员权限</span></div>
+      <div class="insight" v-if="stats.bulletin"><a :href="stats.bulletin.url" target="_blank" rel="noopener">{{ stats.bulletin.title }} ↗</a>　全国 PM2.5 均值 {{ stats.bulletin.pm25 }}，PM10 均值 {{ stats.bulletin.pm10 }} μg/m³</div>
+      <p>有效空气记录 {{ stats.air }} 条（监测归档 {{ stats.archive }} 条）　气象记录 {{ stats.weather }} 条　<span v-if="syncing">采集进度 {{ progress }}</span></p>
+      <a href="https://quotsoft.net/air/" class="text-link">全国监测历史归档 ↗</a>　<a href="https://open-meteo.com/" class="text-link">气象与空气估算 · Open-Meteo / CAMS ↗</a>
+    </section>
     <section class="card col-8">
       <div class="card-head">
-        <div class="card-title">数据采集<span class="card-sub">Open-Meteo 公开接口 · 失败自动切换离线模拟</span></div>
+        <div class="card-title">数据采集<span class="card-sub">Open-Meteo 公开接口 · 失败保留原记录</span></div>
         <span class="card-tag">逐小时粒度</span>
       </div>
-      <div class="sync-panel">
+      <div v-if="staff" class="sync-panel">
         <div class="segmented">
           <button v-for="item in [7, 30, 60, 90]" :key="item"
                   :class="{ 'is-active': syncDays === item }" @click="syncDays = item">{{ item }} 天</button>
@@ -26,6 +34,7 @@
           {{ syncing ? '采集中...' : '采集全部城市' }}
         </button>
       </div>
+      <div class="insight" v-if="quality?.latest_sync?.stats?.air">上次空气数据清洗 · 原始 {{ quality.latest_sync.stats.air.raw }} 行 / 去重 {{ quality.latest_sync.stats.air.duplicates }} 行 / 补时 {{ quality.latest_sync.stats.air.filled_hours }} / 越界 {{ quality.latest_sync.stats.air.outliers }} 项</div>
       <div v-if="syncResults.length" style="margin-top:16px">
         <div class="table-wrap">
           <table class="table">
@@ -44,23 +53,23 @@
         </div>
       </div>
       <div class="step-flow" style="margin-top:18px">
-        <div class="step"><strong>数据采集</strong><p>调用 Open-Meteo 空气质量与气象接口，按城市经纬度获取近 90 天逐小时数据；网络异常时自动生成离线模拟数据。</p></div>
-        <div class="step"><strong>数据清洗</strong><p>去重、补齐缺失时次、剔除物理越界值、滑动中位数修正异常突刺、线性插值，并输出清洗统计。</p></div>
-        <div class="step"><strong>指标计算</strong><p>依据 HJ 633-2012 计算 IAQI、AQI、首要污染物和污染等级。</p></div>
+        <div class="step"><strong>数据采集</strong><p>调用 Open-Meteo 空气质量与气象接口，按城市经纬度获取选定天数内的逐小时数据；网络异常时保留原记录。</p></div>
+        <div class="step"><strong>数据清洗</strong><p>去重、补齐缺失时次、剔除物理越界值、短缺口向前填充，并输出清洗统计。</p></div>
+        <div class="step"><strong>指标计算</strong><p>依据 HJ 633—2026 计算 IAQI、AQI、首要污染物和污染等级。</p></div>
         <div class="step"><strong>持久化存储</strong><p>使用 SQLite 关系库按「城市 + 时间」唯一约束批量 UPSERT，重复采集自动更新而不产生冗余。</p></div>
       </div>
     </section>
 
     <section class="card col-4">
       <div class="card-head">
-        <div class="card-title">已接入城市<span class="card-sub">共 {{ cities.length }} 城 · 可撤销</span></div>
+        <div class="card-title">已接入城市<span class="card-sub">共 {{ cities.length }} 城 </span></div>
         <span class="card-tag">软删除</span>
       </div>
       <div class="rank-list" style="max-height:480px">
         <div class="rank-row" v-for="c in cities" :key="c.id">
           <span class="rank-name">{{ c.name }}</span>
-          <span class="rank-bar"><i :style="{ width: 60 + (c.id % 40) + '%', background: '#2b6cb0' }"></i></span>
-          <button class="btn btn-ghost btn-sm" style="padding:4px 8px;height:auto"
+          <span class="rank-bar">{{ c.province }}</span>
+          <button v-if="staff" class="btn btn-ghost btn-sm" style="padding:4px 8px;height:auto"
                   @click="removeCity(c.name)" title="撤销此城市">撤销</button>
         </div>
         <div v-if="!cities.length" class="empty">暂无接入城市</div>
@@ -143,12 +152,12 @@
       <div class="table-wrap">
         <table class="table">
           <thead>
-            <tr><th>时间</th><th>AQI</th><th>等级</th><th>首要污染物</th><th>PM2.5</th><th>PM10</th><th>O₃</th><th>NO₂</th><th>SO₂</th><th>CO</th><th>气温</th><th>湿度</th><th>风速</th></tr>
+            <tr><th>时间</th><th>来源</th><th>AQI</th><th>等级</th><th>首要污染物</th><th>PM2.5</th><th>PM10</th><th>O₃</th><th>NO₂</th><th>SO₂</th><th>CO</th><th>气温</th><th>湿度</th><th>风速</th></tr>
           </thead>
           <tbody>
             <tr v-for="(item, index) in records" :key="index">
-              <td>{{ item.timestamp }}</td>
-              <td class="num" style="color:#3ddcff">{{ item.aqi }}</td>
+              <td>{{ item.timestamp }}</td><td>{{ item.source==="archive"?"监测归档":"接口估算" }}</td>
+              <td class="num" style="color:#00847a">{{ item.aqi }}</td>
               <td><span class="tag-level" :style="{ color: levelColor(item.level) }">{{ item.level }}</span></td>
               <td>{{ item.primary_pollutant || '--' }}</td>
               <td class="num">{{ item.pm2_5 }}</td>

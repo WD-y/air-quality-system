@@ -179,6 +179,7 @@ def import_all(
     city_names: list[str] | None = None,
     allow_network: bool = True,
     workers: int = 1,
+    progress=None,
 ) -> list[dict]:
     """同步全部启用城市；workers>1 时多线程并发抓取、主线程串行入库，避免并发写 SQLite。"""
     from concurrent.futures import ThreadPoolExecutor
@@ -192,7 +193,12 @@ def import_all(
     city_list = list(cities)
     results: list[dict] = []
 
-    def store(city: City, fetched) -> None:
+    def store(city, fetched):
+        save(city, fetched)
+        if progress:
+            progress(results[-1])
+
+    def save(city: City, fetched) -> None:
         if fetched[2] == "跳过":
             SyncLog.objects.create(city=city, source="open-meteo", status="failed", message=fetched[3], finished_at=timezone.now())
             results.append({"city": city.name, "records": 0, "skipped": True, "warning": fetched[3]})

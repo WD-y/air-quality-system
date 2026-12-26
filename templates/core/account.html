@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block title %}个人中心{% endblock %}
+{% block content %}
+<div class="grid">
+<section class="card col-6 account">
+{% for message in messages %}<div class="insight">{{ message }}</div>{% endfor %}
+{% if user.is_authenticated %}
+<h2>{{ user.username }} 的偏好</h2>
+<form method="post">{% csrf_token %}
+<label>默认城市<select name="home">{% for c in city_options %}<option {% if c.name == profile.home %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+<label>关注人群<select name="audience">{% for g in groups %}<option {% if g == profile.audience %}selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
+<label>站内提醒阈值 · AQI<input type="number" required min="1" max="500" name="threshold" value="{{ profile.threshold }}"></label>
+<label>收藏城市 · 最多 12 个，按 Ctrl 多选<select multiple name="favorites" size="6">{% for c in city_options %}<option {% if c.name in profile.favorites %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+<button class="btn btn-primary" name="action" value="save">保存偏好</button>
+<button class="btn btn-ghost" name="action" value="logout">退出登录</button></form>
+{% else %}
+<h2>{% if signup %}创建账户{% else %}登录晴知{% endif %}</h2>
+<form method="post">{% csrf_token %}{{ form.as_p }}
+{% if signup %}<button class="btn btn-primary" name="action" value="register">注册</button> <a href="/account/">已有账户，返回登录</a>
+{% else %}<button class="btn btn-primary" name="action" value="login">登录</button> <a href="?register=1">注册新账户</a>{% endif %}</form>
+{% endif %}
+</section>
+<section class="card col-6 account">
+{% if user.is_authenticated %}
+<h2>站内消息</h2><p>访问时检查默认城市、收藏城市及查询地最近两小时的数据。</p>
+{% for m in profile.messages %}<div class="insight">{{ m }}</div>{% empty %}<p>暂无提醒</p>{% endfor %}
+<h2>最近查看</h2>{% for c in profile.recent %}<a class="chip" href="/?city={{ c|urlencode }}">{{ c }}</a> {% empty %}<p>浏览城市后，这里会出现足迹。</p>{% endfor %}
+<h2>问答记录</h2><a href="/assistant/">查看 {{ profile.chats|length }} 个会话 →</a>
+<form method="post" onsubmit="return confirm('确定清空查询足迹、消息和全部会话？')">{% csrf_token %}<button name="action" value="clear" class="btn btn-ghost">清空个人记录</button></form>
+{% else %}
+<h2>让提醒跟着你关心的城市走</h2>
+<p>登录后可以收藏城市、选择关注人群、设置空气质量阈值，并在不同设备上继续对话。</p>
+<p>请使用课程演示专用密码。个人偏好仅用于站内参考，无需填写病史。</p>
+<a href="/">以游客身份浏览 →</a>
+{% endif %}
+</section>
+</div>
+{% endblock %}

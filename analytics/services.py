@@ -112,7 +112,7 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
         raise ValueError(f"{city.name} 暂无监测数据，请先同步数据")
 
     current_row = frame.iloc[-1]
-    trend_frame = frame.tail(hours)
+    trend_frame = frame.set_index("timestamp").asfreq("h").tail(hours).reset_index()
     level_info = aqi_level(current_row["aqi"])
 
     pollutants = []
@@ -147,7 +147,7 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
 
     yesterday = current_row["timestamp"] - timedelta(hours=24)
     prior = frame[frame["timestamp"] == yesterday]
-    aqi_24h_ago = int(prior.iloc[0]["aqi"]) if not prior.empty else None
+    aqi_24h_ago = int(prior.iloc[0]["aqi"]) if not prior.empty and prior.iloc[0]["source"] == current_row["source"] else None
     recent = frame[frame["timestamp"] > yesterday]
     last_week = frame.tail(24 * 7)
 
@@ -189,7 +189,8 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
         "weather": weather_now,
         "trend": {
             "times": [_iso(value) for value in trend_frame["timestamp"]],
-            "aqi": [int(value) for value in trend_frame["aqi"]],
+            "aqi": [int(value) if pd.notna(value) else None for value in trend_frame["aqi"]],
+            "sources": [v if pd.notna(v) else None for v in trend_frame["source"]],
             "pm2_5": [_round(value) for value in trend_frame["pm2_5"]],
             "pm10": [_round(value) for value in trend_frame["pm10"]],
             "o3": [_round(value) for value in trend_frame["o3"]],
@@ -212,7 +213,7 @@ def overview(city: City, hours: int = 72, use_cache: bool = True) -> dict:
     return result
 
 
-def city_ranking(hours: int = 24) -> list[dict]:
+def city_ranking(hours: int = 24, offset: int = 0) -> list[dict]:
     """同一截止时刻，比较两个不重叠的等长窗口。"""
     from django.db.models import Q
 
@@ -220,6 +221,7 @@ def city_ranking(hours: int = 24) -> list[dict]:
     end = qs.order_by("-timestamp").values_list("timestamp", flat=True).first()
     if not end:
         return []
+    end -= timedelta(days=offset)
     key = f"ranking:{hours}:{end.timestamp()}"
     cached = cache.get(key)
     if cached is not None:
@@ -340,9 +342,9 @@ def pattern(city: City, days: int = 14) -> dict:
         raise ValueError(f"{city.name} 数据不足，无法进行时段分析")
     frame["hour"] = frame["timestamp"].dt.hour
     frame["weekday"] = frame["timestamp"].dt.dayofweek
+    frame["date"] = frame["timestamp"].dt.date
     by_hour = frame.groupby("hour")["aqi"].mean().reindex(range(24))
     by_weekday = frame.groupby("weekday")["aqi"].mean().reindex(range(7))
-    frame["date"] = frame["timestamp"].dt.date
     daily = frame.groupby("date")["aqi"].agg(["mean", "max", "min"]).reset_index()
     return {
         "hourly": {"hours": [f"{h:02d}:00" for h in range(24)], "aqi": [_round(v) for v in by_hour.tolist()]},
@@ -350,6 +352,8 @@ def pattern(city: City, days: int = 14) -> dict:
             "labels": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
             "aqi": [_round(v) for v in by_weekday.tolist()],
         },
+        "months":[{"month":str(period),"mean":_round(group.aqi.mean()),"count":len(group)}
+                  for period,group in frame.groupby(frame.timestamp.dt.to_period("M"))],
         "calendar": [
             {
                 "date": str(row["date"]),

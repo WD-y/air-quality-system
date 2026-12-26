@@ -1,12 +1,12 @@
 /* ECharts 统一主题与图表工厂 */
 (function () {
   const COLOR = {
-    text: "#e8f2ff",
+    text: "#163550",
     muted: "#7a90ad",
     grid: "rgba(96, 150, 215, 0.10)",
     axis: "rgba(96, 150, 215, 0.22)",
-    accent: "#3ddcff",
-    blue: "#4d8dff",
+    accent: "#078879",
+    blue: "#3875c0",
     green: "#22e0a1",
     yellow: "#ffc861",
     orange: "#ff9f43",
@@ -27,6 +27,10 @@
 
   function init(element, options) {
     if (!element) return null;
+    for(let i=instances.length-1;i>=0;i--){
+      const c=instances[i];
+      if(c.isDisposed() || !c.getDom().isConnected){c.dispose();instances.splice(i,1);}
+    }
     let chart = echarts.getInstanceByDom(element);
     if (!chart) chart = echarts.init(element, null, { renderer: "canvas" });
     if (options) chart.setOption(options, true);
@@ -319,7 +323,7 @@
           data: data,
           label: { show: true, color: "rgba(232, 242, 255, 0.72)", fontSize: 9.5 },
           itemStyle: { borderColor: "rgba(5, 10, 21, 0.9)", borderWidth: 2, borderRadius: 3 },
-          emphasis: { itemStyle: { borderColor: "#3ddcff", borderWidth: 1 } },
+          emphasis: { itemStyle: { borderColor: "#078879", borderWidth: 1 } },
         },
       ],
     });
@@ -396,19 +400,19 @@
       yAxis: valueAxis("AQI", { min: 0 }),
       series: [
         {
-          name: "置信下界", type: "line", data: lowerBound, stack: "band", symbol: "none",
+          name: "参考下界", type: "line", data: lowerBound, stack: "band", symbol: "none",
           lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 }, tooltip: { show: false },
         },
         {
-          name: "置信上界", type: "line", data: bandSeries, stack: "band", symbol: "none",
+          name: "参考上界", type: "line", data: bandSeries, stack: "band", symbol: "none",
           lineStyle: { opacity: 0 },
           areaStyle: { color: "rgba(61, 220, 255, 0.14)" },
           tooltip: { show: false },
         },
         {
           name: "历史 AQI", type: "line", data: actualSeries, smooth: true, showSymbol: false,
-          lineStyle: { width: 2, color: "#4d8dff" },
-          itemStyle: { color: "#4d8dff" },
+          lineStyle: { width: 2, color: "#3875c0" },
+          itemStyle: { color: "#3875c0" },
           areaStyle: {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
               { offset: 0, color: "rgba(77, 141, 255, 0.26)" },
@@ -418,8 +422,8 @@
         },
         {
           name: "预测 AQI", type: "line", data: predictSeries, smooth: true, showSymbol: false,
-          lineStyle: { width: 2.2, color: "#3ddcff", type: "dashed" },
-          itemStyle: { color: "#3ddcff" },
+          lineStyle: { width: 2.2, color: "#078879", type: "dashed" },
+          itemStyle: { color: "#078879" },
         },
       ],
     });
@@ -458,7 +462,7 @@
                 borderRadius: 6,
                 color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
                   { offset: 0, color: "rgba(61, 220, 255, " + (0.25 + ratio * 0.55) + ")" },
-                  { offset: 1, color: "#4d8dff" },
+                  { offset: 1, color: "#3875c0" },
                 ]),
               },
             };
@@ -524,8 +528,8 @@
         {
           name: config.leftName, type: "line", smooth: true, showSymbol: false,
           data: config.leftData,
-          lineStyle: { width: 2, color: "#3ddcff" },
-          itemStyle: { color: "#3ddcff" },
+          lineStyle: { width: 2, color: "#078879" },
+          itemStyle: { color: "#078879" },
           areaStyle: {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
               { offset: 0, color: "rgba(61, 220, 255, 0.24)" },

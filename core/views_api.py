@@ -23,7 +23,8 @@ from analytics.services import (
 from assistant.engine import answer as assistant_answer
 from datahub.models import AirQualityRecord, City, SyncLog, WeatherRecord
 from datahub.services import geocode
-from datahub.services.importer import import_all
+from datahub.services import jobs
+from datahub.models import Bulletin
 from forecast import engine as forecast_engine
 from forecast.models import ForecastModel
 
@@ -61,7 +62,7 @@ class BaseAPIView(APIView):
 class CitiesView(BaseAPIView):
     def get(self, request):
         cities = [city_payload(city) for city in City.objects.filter(is_active=True)]
-        return Response({"cities": cities, "ranking": city_ranking()})
+        return Response({"cities": cities, "ranking": city_ranking(offset=max(0,min(30,_as_int(request.query_params.get("offset"),0))))})
 
 
 class OverviewView(BaseAPIView):
@@ -126,13 +127,22 @@ class ForecastView(BaseAPIView):
 class ForecastHistoryView(BaseAPIView):
     def get(self, request):
         city = get_city(request.query_params.get("city"))
-        rows = list(ForecastModel.objects.filter(city=city).order_by("-trained_at")[:12].values(
+        rows = list(ForecastModel.objects.filter(city=city, artifact__startswith="v2_").order_by("-trained_at")[:12].values(
             "id", "algorithm", "horizon", "trained_at", "mae", "rmse", "r2", "baseline_mae", "samples", "is_active", "duration_ms"
         ))
         for row in rows:
             row["trained_at"] = _local_time(row["trained_at"])
             row["duration"] = _fmt_ms(row.get("duration_ms") or 0)
-        return Response({"models": rows})
+        from datetime import timedelta
+        from forecast.models import Prediction
+        checks = []
+        for run in Prediction.objects.filter(city=city).order_by("-origin")[:12]:
+            actuals = AirQualityRecord.objects.filter(city=city, source="archive", timestamp__gt=run.origin,
+                timestamp__lte=run.origin+timedelta(hours=24)).values_list("timestamp","aqi")
+            errors = [abs(run.values[int((ts-run.origin).total_seconds()/3600)-1]-v) for ts,v in actuals]
+            if errors:
+                checks.append(dict(time=_local_time(run.origin),algorithm=run.algorithm,count=len(errors),mae=round(sum(errors)/len(errors),2)))
+        return Response({"models": rows, "checks":checks})
 
 
 class CityRemoveView(BaseAPIView):
@@ -199,16 +209,20 @@ class PlaceAdoptView(BaseAPIView):
 
 class SyncView(BaseAPIView):
     permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        with jobs.lock:
+            return Response({**jobs.state, "results":list(jobs.state["results"])})
+
     def post(self, request):
         days = max(1, min(_as_int(request.data.get("days"), 60), 92))
         names = request.data.get("cities") or []
         if isinstance(names, str):
             names = [item.strip() for item in names.split(",") if item.strip()]
-        results = import_all(days=days, city_names=names or None, allow_network=True)
-        from django.core.cache import cache
-
-        cache.clear()
-        return Response({"results": results, "days": days})
+        if not isinstance(names,list) or not all(isinstance(n,str) for n in names):
+            raise ValueError("城市列表格式错误")
+        jobs.queue("public" if request.data.get("kind")=="public" else "weather",days,names)
+        return Response({"queued":True},status=202)
 
 
 class SyncLogsView(BaseAPIView):
@@ -216,6 +230,10 @@ class SyncLogsView(BaseAPIView):
         logs = SyncLog.objects.select_related("city").order_by("-started_at")[:30]
         return Response(
             {
+                "bulletin":Bulletin.objects.order_by("-published").values().first(),
+                "archive":AirQualityRecord.objects.filter(source="archive").count(),
+                "air":AirQualityRecord.objects.exclude(source="legacy").count(),
+                "weather":WeatherRecord.objects.exclude(source="legacy").count(),
                 "logs": [
                     {
                         "id": log.id,
@@ -226,7 +244,7 @@ class SyncLogsView(BaseAPIView):
                         "records": log.records,
                         "status": log.status,
                         "status_text": log.get_status_display(),
-                        "message": log.message,
+                        "message": log.message if request.user.is_staff or log.status=="success" else "同步未完成，保留上次记录",
                         "stats": log.stats,
                     }
                     for log in logs

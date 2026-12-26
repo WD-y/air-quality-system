@@ -7,7 +7,7 @@
         horizon: 24,
         forecast: { forecast: { peak: 0, peak_level: { level: "" }, times: [], actual: { times: [] } }, model: {} },
         model: {},
-        history: [],
+        history: [],staff:viewer.staff,checks:[],
         loading: true,
         error: "",
         training: false,
@@ -59,7 +59,7 @@
       async loadHistory() {
         try {
           const result = await AirApp.api("/api/forecast/history/", { city: this.city });
-          this.history = result.models || [];
+          this.history = result.models || [];this.checks = result.checks || [];
         } catch (error) {
           this.history = [];
         }
@@ -88,7 +88,7 @@
             times: metrics.map((item) => item.horizon + "h"),
             unit: "AQI",
             series: [
-              { name: "模型 MAE", data: metrics.map((item) => item.mae), color: "#3ddcff" },
+              { name: "模型 MAE", data: metrics.map((item) => item.mae), color: "#00836d" },
               { name: "基线 MAE", data: metrics.map((item) => item.baseline_mae), color: "#ff9f43" },
             ],
           });
@@ -99,7 +99,7 @@
       },
       changeHorizon(value) {
         this.horizon = value;
-        this.renderCharts();
+        if(this.forecast)this.renderCharts();
       },
       async retrain() {
         if (this.training) return;

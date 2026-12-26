@@ -1,11 +1,15 @@
 from django.contrib import admin
 from django.urls import path
 
-from core import views, views_api
+from core import views, views_api, accounts
 
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("", views.dashboard, name="dashboard"),
+    path("map/",views.map_page,name="map"),
+    path("screen/",views.map_page,{"screen":True},name="screen"),
+    path("account/", accounts.account, name="account"),
+    path("api/preferences/",accounts.Preferences.as_view()),
     path("analysis/", views.analysis, name="analysis"),
     path("forecast/", views.forecast_page, name="forecast"),
     path("data/", views.data_page, name="data"),

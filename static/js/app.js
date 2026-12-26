@@ -1,10 +1,13 @@
 /* 全局工具：城市切换、接口请求、提示、时钟、数据同步 */
 (function () {
   const cities = window.__CITIES__ || [];
-  const storageKey = "airscope.city";
-  let current = localStorage.getItem(storageKey);
+  const storageKey = "airsense.city." + viewer.id;
+  const requested = new URLSearchParams(location.search).get("city");
+  let current = requested || sessionStorage.getItem(storageKey) || viewer.home;
+  if (window.__ACTIVE__ === "account" && viewer.home) current = viewer.home;
   if (!cities.includes(current)) current = cities[0] || "";
 
+  if (current) sessionStorage.setItem(storageKey, current);
   const select = document.getElementById("citySelect");
   if (select) {
     select.value = current;
@@ -118,7 +121,8 @@
   function setCity(name) {
     if (!name || name === current) return;
     current = name;
-    localStorage.setItem(storageKey, name);
+    if (requested) history.replaceState(null, "", location.pathname);
+    sessionStorage.setItem(storageKey, name);
     window.dispatchEvent(new CustomEvent("city-change", { detail: name }));
   }
 
@@ -156,10 +160,11 @@
     return request(path + buildQuery(params));
   }
 
+  const headers = {"Content-Type":"application/json", "X-CSRFToken":document.querySelector("[name=csrfmiddlewaretoken]").value};
   function post(path, body) {
     return request(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body || {}),
     });
   }
@@ -185,42 +190,6 @@
     if (value === null || value === undefined || Number.isNaN(Number(value))) return "--";
     const number = Number(value);
     return digits === undefined ? String(number) : number.toFixed(digits);
-  }
-
-  function clockTick() {
-    const node = document.getElementById("clock");
-    if (!node) return;
-    const now = new Date();
-    const pad = function (value) {
-      return String(value).padStart(2, "0");
-    };
-    node.textContent =
-      now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
-      " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
-  }
-  clockTick();
-  setInterval(clockTick, 1000);
-
-  const syncBtn = document.getElementById("syncBtn");
-  if (syncBtn) {
-    syncBtn.addEventListener("click", async function () {
-      if (syncBtn.disabled) return;
-      const label = syncBtn.querySelector("span");
-      const original = label ? label.textContent : "";
-      syncBtn.disabled = true;
-      if (label) label.textContent = "同步中...";
-      try {
-        const result = await post("/api/sync/", { days: 7, cities: [current] });
-        const first = (result.results || [])[0] || {};
-        toast(first.city + " 数据同步完成，写入 " + (first.records || 0) + " 条记录", "success");
-        window.dispatchEvent(new CustomEvent("data-synced", { detail: current }));
-      } catch (error) {
-        toast("同步失败：" + error.message, "error");
-      } finally {
-        syncBtn.disabled = false;
-        if (label) label.textContent = original;
-      }
-    });
   }
 
   const placeModal = document.getElementById("placeModal");
@@ -284,7 +253,7 @@
       const result = await api("/api/places/search/", { q: keyword });
       renderPlaces(result.places || []);
     } catch (error) {
-      placeResults.innerHTML = '<p class="place-hint">搜索失败：' + error.message + '</p>';
+      placeResults.textContent = '搜索失败：' + error.message;
     }
   }
 
@@ -306,7 +275,8 @@
       toast(name + " 已接入，写入 " + (result.records || 0) + " 条记录", "success");
       if (select) select.value = name;
       current = name;
-      localStorage.setItem(storageKey, name);
+    if (requested) history.replaceState(null, "", location.pathname);
+      sessionStorage.setItem(storageKey, name);
       window.dispatchEvent(new CustomEvent("city-change", { detail: name }));
     } catch (error) {
       row.disabled = false;
@@ -330,7 +300,7 @@
   }
 
   window.AirApp = {
-    cities: cities,
+    headers, cities: cities,
     city: city,
     setCity: setCity,
     api: api,

@@ -19,3 +19,7 @@ def data_page(request):
 
 def assistant_page(request):
     return render(request, "core/assistant.html", {"active": "assistant"})
+
+
+def map_page(request, screen=False):
+    return render(request, "core/map.html", {"active": "screen" if screen else "map", "screen":screen})
