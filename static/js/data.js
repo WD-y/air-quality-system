@@ -1,0 +1,135 @@
+/* 数据管理页 */
+(function () {
+  const app = Vue.createApp({
+    data() {
+      return {
+        city: AirApp.city(),
+        cities: [],
+        syncDays: 30,
+        syncing: false,
+        syncResults: [],
+        quality: null,
+        logs: [],
+        records: [],
+        total: 0,
+        page: 1,
+        pageSize: 15,
+        level: "",
+        levels: [
+          { label: "全部", value: "" },
+          { label: "优", value: "优" },
+          { label: "良", value: "良" },
+          { label: "轻度", value: "轻度污染" },
+          { label: "中度", value: "中度污染" },
+          { label: "重度", value: "重度污染" },
+        ],
+      };
+    },
+    computed: {
+      totalPages() {
+        return Math.max(1, Math.ceil(this.total / this.pageSize));
+      },
+    },
+    mounted() {
+      this.loadAll();
+      this.loadCities();
+      window.addEventListener("city-change", (event) => {
+        this.city = event.detail;
+        this.syncResults = [];
+        this.page = 1;
+        this.loadAll();
+      });
+      window.addEventListener("data-synced", () => this.loadAll());
+    },
+    methods: {
+      async loadCities() {
+        try {
+          const result = await AirApp.api("/api/cities/");
+          this.cities = result.cities || [];
+        } catch (error) {
+          this.cities = [];
+        }
+      },
+      async removeCity(name) {
+        if (!confirm("确定要撤销城市「" + name + "」的采集与预测吗？（软删除，数据保留）")) return;
+        try {
+          await AirApp.post("/api/cities/remove/", { city: name });
+          AirApp.toast("已撤销城市「" + name + "」", "success");
+          await this.loadCities();
+          if (this.city === name) {
+            this.city = this.cities[0]?.name || "北京";
+            window.dispatchEvent(new CustomEvent("city-change", { detail: this.city }));
+          }
+        } catch (error) {
+          AirApp.toast("撤销失败：" + error.message, "error");
+        }
+      },
+      async loadAll() {
+        await Promise.all([this.loadQuality(), this.loadLogs(), this.loadRecords(1)]);
+      },
+      async loadQuality() {
+        try {
+          this.quality = await AirApp.api("/api/analysis/quality/", { city: this.city, days: 30 });
+        } catch (error) {
+          this.quality = null;
+        }
+      },
+      async loadLogs() {
+        try {
+          const result = await AirApp.api("/api/sync/logs/");
+          this.logs = result.logs || [];
+        } catch (error) {
+          this.logs = [];
+        }
+      },
+      async loadRecords(page) {
+        try {
+          const result = await AirApp.api("/api/records/", {
+            city: this.city,
+            page: page,
+            page_size: this.pageSize,
+            level: this.level,
+          });
+          this.records = result.rows || [];
+          this.total = result.total || 0;
+          this.page = result.page || 1;
+        } catch (error) {
+          this.records = [];
+          this.total = 0;
+          AirApp.toast(error.message, "error");
+        }
+      },
+      changeLevel(value) {
+        this.level = value;
+        this.loadRecords(1);
+      },
+      async sync(allCities) {
+        if (this.syncing) return;
+        this.syncing = true;
+        AirApp.toast(
+          allCities ? "正在采集全部城市近 " + this.syncDays + " 天数据..." : "正在采集 " + this.city + " 数据...",
+          "info"
+        );
+        try {
+          const result = await AirApp.post("/api/sync/", {
+            days: this.syncDays,
+            cities: allCities ? [] : [this.city],
+          });
+          this.syncResults = result.results || [];
+          const total = this.syncResults.reduce((sum, item) => sum + (item.records || 0), 0);
+          AirApp.toast("采集完成，共写入 " + total + " 条记录", "success");
+          await this.loadAll();
+          window.dispatchEvent(new CustomEvent("data-synced", { detail: this.city }));
+        } catch (error) {
+          AirApp.toast("采集失败：" + error.message, "error");
+        } finally {
+          this.syncing = false;
+        }
+      },
+      levelColor(level) {
+        return Charts.LEVEL_COLORS[level] || "#7a90ad";
+      },
+    },
+  });
+  app.mount("#dataApp");
+})();

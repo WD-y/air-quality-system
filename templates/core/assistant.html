@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}AI 助手{% endblock %}
+{% block page_title %}AI 空气质量助手{% endblock %}
+{% block page_sub %}自然语言问答 · 实时数据检索 · 预测解读{% endblock %}
+
+{% block content %}
+<div id="assistantApp">
+  {% verbatim %}
+  <div class="chat-shell">
+    <aside class="chat-sessions">
+      <button class="btn btn-primary btn-block" type="button" @click="newChat">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>新建对话</span>
+      </button>
+      <div class="session-list">
+        <div
+          class="session-item"
+          v-for="chat in chats"
+          :key="chat.id"
+          :class="{ 'is-active': chat.id === activeId }"
+          @click="switchChat(chat.id)"
+        >
+          <span class="session-name">{{ chat.title }}</span>
+          <button class="session-del" type="button" title="删除对话" @click.stop="removeChat(chat.id)">×</button>
+        </div>
+      </div>
+      <p class="session-tip">对话保存在本机浏览器，刷新或切换页面都不会丢失</p>
+    </aside>
+
+    <section class="card chat-card">
+      <div class="chat-head">
+        <div class="bot">
+          <span class="bot-avatar">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5c4.4 0 8 3 8 6.9 0 3.8-3.6 6.9-8 6.9-.9 0-1.8-.1-2.6-.4L5 19l.9-3.4C4.2 14.4 4 12.6 4 10.4c0-3.9 3.6-6.9 8-6.9z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.6 10.4h.01M12 10.4h.01M15.4 10.4h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          </span>
+          <div>
+            <strong>{{ activeChat ? activeChat.title : 'AirScope 智能助手' }}</strong>
+            <small>{{ city }} · 已接入实时监测数据与预测模型</small>
+          </div>
+        </div>
+        <span class="card-tag">大模型 + 实时数据</span>
+      </div>
+
+      <div class="chat-body" ref="chatBody">
+        <div class="msg" v-for="(msg, index) in messages" :key="index" :class="msg.role">
+          <span class="msg-avatar">{{ msg.role === 'user' ? 'YOU' : 'AI' }}</span>
+          <div class="msg-bubble">
+            <div class="msg-text">{{ msg.text }}</div>
+            <div v-if="msg.chart" class="msg-chart" :data-chart-index="index"></div>
+            <div v-if="msg.engine || msg.time" class="msg-meta">
+              <span v-if="msg.engine" class="msg-engine">{{ msg.engine }}</span>
+              <span v-if="msg.time" class="msg-time">{{ msg.time }}</span>
+            </div>
+          </div>
+        </div>
+        <div class="msg" v-if="sending">
+          <span class="msg-avatar">AI</span>
+          <div class="msg-bubble"><span class="typing"><i></i><i></i><i></i></span></div>
+        </div>
+      </div>
+
+      <div class="chat-input">
+        <div class="suggestions">
+          <button class="chip" v-for="item in suggestions" :key="item" @click="ask(item)">{{ item }}</button>
+        </div>
+        <div class="input-row">
+          <input v-model="input" @keyup.enter="ask()" placeholder="试试问：杭州明天适合跑步吗？" />
+          <button class="btn btn-primary" :disabled="sending || !input.trim()" @click="ask()">发送</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  {% endverbatim %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/assistant.js' %}?v=20261116a"></script>{% endblock %}

@@ -1,0 +1,17 @@
+.venv/
+.idea/
+.vscode/
+__pycache__/
+*.py[cod]
+*.sqlite3*
+.env
+.env.*
+!.env.example
+logs/
+media/
+staticfiles/
+*.joblib
+*.log
+.coverage
+.pytest_cache/
+.local/

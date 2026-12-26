@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}数据分析{% endblock %}
+{% block page_title %}空气质量数据分析{% endblock %}
+{% block page_sub %}相关性挖掘 · 时段规律 · 气象影响因子{% endblock %}
+
+{% block content %}
+<div id="analysisApp">
+{% verbatim %}
+  <div class="grid">
+    <section class="card col-12" style="padding:14px 20px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <div class="card-title">分析样本<span class="card-sub">{{ city }} · 近 {{ days }} 天 ·
+          <span v-if="correlation">{{ correlation.data_range?.start?.slice(5, 10) }} ~ {{ correlation.data_range?.end?.slice(5, 10) }}</span>
+        </span></div>
+        <div class="segmented">
+          <button v-for="item in [7, 14, 30, 60]" :key="item"
+                  :class="{ 'is-active': days === item }" @click="changeDays(item)">{{ item }} 天</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>A</i>区间平均 AQI</div>
+      <div class="kpi-value">{{ quality ? quality.avg_aqi : '--' }}<small>AQI</small></div>
+      <div class="kpi-foot">有效空气记录 {{ quality ? quality.air_records : '--' }} 条</div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>D</i>数据完整率</div>
+      <div class="kpi-value">{{ quality ? quality.completeness : '--' }}<small>%</small></div>
+      <div class="kpi-foot">气象记录 {{ quality ? quality.weather_records : '--' }} 条</div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>C</i>最强气象因子</div>
+      <div class="kpi-value" style="font-size:24px">{{ topFactor.name || '--' }}</div>
+      <div class="kpi-foot">相关系数 r = <b :class="topFactor.value > 0 ? 'bad' : ''">{{ topFactor.value }}</b></div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>S</i>参与分析样本</div>
+      <div class="kpi-value">{{ correlation ? correlation.samples : '--' }}<small>组</small></div>
+      <div class="kpi-foot">空气质量与气象按小时对齐后计算</div>
+    </section>
+
+    <section class="card col-7">
+      <div class="card-head">
+        <div class="card-title">污染物与气象要素相关性<span class="card-sub">Pearson · {{ correlation.data_range?.start?.slice(5, 10) }} ~ {{ correlation.data_range?.end?.slice(5, 10) }}</span></div>
+        <span class="card-tag">蓝负 / 绿正</span>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>正在计算相关系数</div>
+      <div v-else class="chart h-420" ref="heatmap"></div>
+    </section>
+
+    <section class="card col-5">
+      <div class="card-head">
+        <div class="card-title">数据洞察<span class="card-sub">自动生成</span></div>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>分析中</div>
+      <template v-else>
+        <div class="insight-list">
+          <div class="insight" v-for="item in correlation.insights" :key="item">{{ item }}</div>
+        </div>
+        <div class="method-list" style="margin-top:16px">
+          <div class="method-item">
+            <i>1</i>
+            <div><strong>清洗流程</strong><p>去重 → 缺失时次补齐 → 物理越界剔除 → 滑动中位数修正突刺 → 线性插值，确保小时序列连续可靠。</p></div>
+          </div>
+          <div class="method-item">
+            <i>2</i>
+            <div><strong>AQI 计算</strong><p>依据 HJ 633-2012 对六项污染物分别计算 IAQI 后取最大值，并识别首要污染物与污染等级。</p></div>
+          </div>
+          <div class="method-item">
+            <i>3</i>
+            <div><strong>相关性分析</strong><p>将空气质量与气象数据按整点对齐，剔除缺失值后使用 Pearson 系数衡量线性相关强度。</p></div>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">24 小时时段规律<span class="card-sub">平均 AQI · {{ pattern.data_range?.start?.slice(5, 10) }} ~ {{ pattern.data_range?.end?.slice(5, 10) }}</span></div>
+        <span class="card-tag">早高峰 / 晚高峰</span>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-240" ref="hourly"></div>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">星期规律<span class="card-sub">工作日 vs 周末 · {{ pattern.data_range?.start?.slice(5, 10) }} ~ {{ pattern.data_range?.end?.slice(5, 10) }}</span></div>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-240" ref="weekly"></div>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">风速与 PM2.5 关系<span class="card-sub">散点 · {{ scatterData.data_range?.start?.slice(5, 10) }} ~ {{ scatterData.data_range?.end?.slice(5, 10) }}</span></div>
+        <span class="card-tag">粒径越大越污染</span>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-260" ref="scatter"></div>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">日均 AQI 日历<span class="card-sub">近 {{ days }} 天 · {{ pattern.data_range?.start?.slice(5, 10) }} ~ {{ pattern.data_range?.end?.slice(5, 10) }}</span></div>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-260" ref="calendar"></div>
+    </section>
+  </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/analysis.js' %}"></script>{% endblock %}

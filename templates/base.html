@@ -1,0 +1,122 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}总览{% endblock %} · AirScope 空气质量智能分析平台</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261123b">
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="nav-inner">
+    <a class="nav-brand" href="/">
+      <span class="nav-brand-mark">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M3 15.5c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M3 10.5c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.5" cy="4.5" r="1.6" fill="currentColor"/></svg>
+      </span>
+      <span class="nav-brand-text">
+        <strong>AirScope</strong>
+        <em>空气质量智能分析平台</em>
+      </span>
+    </a>
+
+    <div class="nav-menu">
+      <a href="/" class="{% if active == 'dashboard' %}is-active{% endif %}">总览大屏</a>
+      <a href="/analysis/" class="{% if active == 'analysis' %}is-active{% endif %}">数据分析</a>
+      <a href="/forecast/" class="{% if active == 'forecast' %}is-active{% endif %}">趋势预测</a>
+      <a href="/data/" class="{% if active == 'data' %}is-active{% endif %}">数据管理</a>
+      <a href="/assistant/" class="{% if active == 'assistant' %}is-active{% endif %}">AI 智能助手</a>
+    </div>
+
+    <div class="nav-right">
+      <div class="city-picker" id="cityPicker">
+        <button type="button" class="nav-city-trigger" id="cityTrigger" aria-haspopup="listbox" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 21s7-6.1 7-11a7 7 0 10-14 0c0 4.9 7 11 7 11z" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="10" r="2.6" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span id="cityTriggerText">选择城市</span>
+          <svg class="city-caret" viewBox="0 0 24 24" fill="none"><path d="M6 9.5l6 6 6-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="city-panel" id="cityPanel" hidden>
+          <div class="city-search">
+            <svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.4" stroke="currentColor" stroke-width="1.5"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <input id="citySearch" type="text" placeholder="搜索城市" autocomplete="off">
+          </div>
+          <div class="city-list" id="cityList">
+            {% for group in city_groups %}
+            <div class="city-group" data-province="{{ group.province }}">
+              <button type="button" class="city-group-head">
+                <svg class="city-chev" viewBox="0 0 24 24" fill="none"><path d="M9.5 6l6 6-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>{{ group.province }}</span>
+                <em>{{ group.cities|length }}</em>
+              </button>
+              <div class="city-group-body">
+                {% for city in group.cities %}
+                <button type="button" class="city-option" data-city="{{ city.name }}">{{ city.name }}</button>
+                {% endfor %}
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        <select id="citySelect" class="city-select-native" tabindex="-1" aria-hidden="true">
+          {% for group in city_groups %}
+          <optgroup label="{{ group.province }}">
+            {% for city in group.cities %}<option value="{{ city.name }}">{{ city.name }}</option>{% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button id="placeBtn" class="nav-btn" type="button" title="接入全国任意城市">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span>添加</span>
+      </button>
+
+      <button id="syncBtn" class="nav-btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M20 11.5A8 8 0 105.6 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M20 4.5v7h-7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>同步</span>
+      </button>
+
+      <div class="nav-clock" id="clock"><span></span></div>
+    </div>
+  </div>
+</nav>
+
+<div class="main">
+  {% block pre_content %}{% endblock %}
+  {% block content %}{% endblock %}
+</div>
+
+<div id="toastHost" class="toast-host"></div>
+
+<div id="placeModal" class="modal-mask">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <strong>接入新地点</strong>
+        <p>支持全国任意城市、区县乃至乡镇，例如「义乌」「周庄镇」「喀什」</p>
+      </div>
+      <button type="button" class="modal-close" id="placeClose" aria-label="关闭">×</button>
+    </div>
+    <div class="place-search">
+      <input id="placeInput" type="text" placeholder="输入地名后按回车搜索" autocomplete="off">
+      <button id="placeSearchBtn" class="btn btn-primary" type="button">搜索</button>
+    </div>
+    <div id="placeResults" class="place-results">
+      <p class="place-hint">输入 2 个以上汉字开始搜索</p>
+    </div>
+    <p class="modal-foot">接入后将自动抓取该地点最近 60 天的逐小时空气与气象数据，并纳入排名与预测。</p>
+  </div>
+</div>
+
+<script>
+  window.__CITIES__ = [{% for city in city_options %}"{{ city.name|escapejs }}"{% if not forloop.last %},{% endif %}{% endfor %}];
+  window.__ACTIVE__ = "{{ active }}";
+</script>
+<script src="{% static 'vendor/echarts.min.js' %}"></script>
+<script src="{% static 'vendor/vue.global.prod.js' %}"></script>
+<script src="{% static 'js/charts.js' %}?v=20261117d"></script>
+<script src="{% static 'js/app.js' %}?v=20261123b"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

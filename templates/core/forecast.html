@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}趋势预测{% endblock %}
+{% block page_title %}空气质量趋势预测{% endblock %}
+{% block page_sub %}GBDT 多步回归 · 未来 24 小时 AQI 预警{% endblock %}
+
+{% block content %}
+<div id="forecastApp">
+{% verbatim %}
+  <div class="grid">
+    <section class="card col-12" style="padding:14px 20px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <div class="card-title">预测配置<span class="card-sub">{{ city }} · 最近训练 {{ model?.trained_at }}
+          <span v-if="forecast?.training_duration_ms">· 训练耗时 {{ fmtMs(forecast.training_duration_ms) }}</span>
+          <span v-if="forecast?.prediction_duration_ms">· 预测耗时 {{ fmtMs(forecast.prediction_duration_ms) }}</span>
+        </span></div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <div class="segmented">
+            <button v-for="item in [6, 12, 24]" :key="item"
+                    :class="{ 'is-active': horizon === item }" @click="changeHorizon(item)">
+              未来 {{ item }}h
+            </button>
+          </div>
+          <button class="btn btn-primary btn-sm" :disabled="training" @click="retrain">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M20 11.5A8 8 0 105.6 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M20 4.5v7h-7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            {{ training ? '训练中...' : '重新训练模型' }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>MAE</i>平均绝对误差</div>
+      <div class="kpi-value">{{ model ? model.mae : '--' }}<small>AQI</small></div>
+      <div class="kpi-foot">持续性基线 {{ model ? model.baseline_mae : '--' }}</div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>RMSE</i>均方根误差</div>
+      <div class="kpi-value">{{ model ? model.rmse : '--' }}<small>AQI</small></div>
+      <div class="kpi-foot">误差越小代表预测越稳定</div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>R²</i>1 小时模型 R²</div>
+      <div class="kpi-value">{{ oneHourR2 }}</div>
+      <div class="kpi-foot">24 小时整体 R² {{ model ? model.r2 : '--' }}</div>
+    </section>
+    <section class="card kpi col-3">
+      <div class="kpi-label"><i>%</i>优于基线</div>
+      <div class="kpi-value">{{ model ? model.improvement : '--' }}<small>%</small></div>
+      <div class="kpi-foot">相对持续性预测的误差下降</div>
+    </section>
+
+    <section class="card col-8">
+      <div class="card-head">
+        <div class="card-title">AQI 历史与预测<span class="card-sub">
+          实际 {{ forecast?.actual?.times?.[0] }} ~ {{ forecast?.actual?.times?.slice(-1)[0] }}
+          · 预测 {{ forecast?.forecast?.times?.[0] }} ~ {{ forecast?.forecast?.times?.slice(-1)[0] }}
+        </span></div>
+        <span class="card-tag" v-if="forecast">峰值 {{ forecast.forecast.peak }} · {{ forecast.forecast.peak_level.level }}</span>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>模型推理中</div>
+      <div v-else-if="error" class="empty">{{ error }}</div>
+      <div v-else class="chart h-360" ref="chart"></div>
+    </section>
+
+    <section class="card col-4">
+      <div class="card-head">
+        <div class="card-title">模型信息<span class="card-sub">训练产物</span></div>
+      </div>
+      <div v-if="model" class="method-list">
+        <div class="method-item">
+          <i>AI</i>
+          <div><strong>{{ model.algorithm }}</strong><p>对 1~{{ model.horizon }} 小时分别训练回归器，直接输出目标时刻 AQI，避免递归误差累积。</p></div>
+        </div>
+        <div class="method-item">
+          <i>DB</i>
+          <div><strong>训练样本 {{ model.samples }} 条</strong><p>最近一次训练：{{ model.trained_at }}，输入特征 40 维，目标做 log 变换后回归。</p></div>
+        </div>
+        <div class="method-item">
+          <i>FX</i>
+          <div><strong>特征构成</strong><p>污染物浓度、气象要素、边界层高度、AQI 多阶滞后与滑动统计量、时刻周期编码。</p></div>
+        </div>
+        <div class="method-item">
+          <i>EV</i>
+          <div><strong>评估方式</strong><p>按时间顺序留出最后 18% 样本作为测试集，与持续性基线（用当前 AQI 作为预测）对比。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">分步长误差对比<span class="card-sub">模型 vs 持续性基线</span></div>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-260" ref="metrics"></div>
+    </section>
+
+    <section class="card col-6">
+      <div class="card-head">
+        <div class="card-title">特征重要性 Top 10<span class="card-sub">1 小时模型</span></div>
+      </div>
+      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div v-else class="chart h-260" ref="importance"></div>
+    </section>
+
+    <section class="card col-12">
+      <div class="card-head">
+        <div class="card-title">模型训练记录<span class="card-sub">最近 12 次</span></div>
+        <span class="card-tag">可对比不同训练批次</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>训练时间</th><th>算法</th><th>步长</th><th>样本数</th><th>MAE</th><th>RMSE</th><th>R²</th><th>基线 MAE</th><th>训练耗时</th><th>状态</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in history" :key="item.id">
+              <td>{{ item.trained_at }}</td>
+              <td>{{ item.algorithm }}</td>
+              <td class="num">{{ item.horizon }}h</td>
+              <td class="num">{{ item.samples }}</td>
+              <td class="num">{{ item.mae }}</td>
+              <td class="num">{{ item.rmse }}</td>
+              <td class="num">{{ item.r2 }}</td>
+              <td class="num">{{ item.baseline_mae }}</td>
+              <td class="num">{{ item.duration || '--' }}</td>
+              <td><span class="tag-level" :style="{ color: item.is_active ? '#22e0a1' : '#7a90ad' }">{{ item.is_active ? '启用中' : '历史版本' }}</span></td>
+            </tr>
+            <tr v-if="!history.length"><td colspan="10" style="text-align:center;color:#7a90ad">暂无训练记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/forecast.js' %}?v=20261123a"></script>{% endblock %}

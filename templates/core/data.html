@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}数据管理{% endblock %}
+{% block page_title %}数据采集与管理{% endblock %}
+{% block page_sub %}在线抓取 · 清洗入库 · 质量监控{% endblock %}
+
+{% block content %}
+<div id="dataApp">
+{% verbatim %}
+  <div class="grid">
+    <section class="card col-8">
+      <div class="card-head">
+        <div class="card-title">数据采集<span class="card-sub">Open-Meteo 公开接口 · 失败自动切换离线模拟</span></div>
+        <span class="card-tag">逐小时粒度</span>
+      </div>
+      <div class="sync-panel">
+        <div class="segmented">
+          <button v-for="item in [7, 30, 60, 90]" :key="item"
+                  :class="{ 'is-active': syncDays === item }" @click="syncDays = item">{{ item }} 天</button>
+        </div>
+        <button class="btn btn-primary btn-sm" :disabled="syncing" @click="sync(false)">
+          {{ syncing ? '采集中...' : '采集当前城市' }}
+        </button>
+        <button class="btn btn-ghost btn-sm" :disabled="syncing" @click="sync(true)">
+          {{ syncing ? '采集中...' : '采集全部城市' }}
+        </button>
+      </div>
+      <div v-if="syncResults.length" style="margin-top:16px">
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>城市</th><th>数据来源</th><th>空气记录</th><th>气象记录</th><th>平均 AQI</th><th>耗时</th></tr></thead>
+            <tbody>
+              <tr v-for="item in syncResults" :key="item.city">
+                <td>{{ item.city }}</td>
+                <td>{{ item.source || '--' }}</td>
+                <td class="num">{{ item.air_records ?? '--' }}</td>
+                <td class="num">{{ item.weather_records ?? '--' }}</td>
+                <td class="num">{{ item.avg_aqi ?? '--' }}</td>
+                <td class="num">{{ item.duration_ms ? item.duration_ms + ' ms' : '--' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="step-flow" style="margin-top:18px">
+        <div class="step"><strong>数据采集</strong><p>调用 Open-Meteo 空气质量与气象接口，按城市经纬度获取近 90 天逐小时数据；网络异常时自动生成离线模拟数据。</p></div>
+        <div class="step"><strong>数据清洗</strong><p>去重、补齐缺失时次、剔除物理越界值、滑动中位数修正异常突刺、线性插值，并输出清洗统计。</p></div>
+        <div class="step"><strong>指标计算</strong><p>依据 HJ 633-2012 计算 IAQI、AQI、首要污染物和污染等级。</p></div>
+        <div class="step"><strong>持久化存储</strong><p>使用 SQLite 关系库按「城市 + 时间」唯一约束批量 UPSERT，重复采集自动更新而不产生冗余。</p></div>
+      </div>
+    </section>
+
+    <section class="card col-4">
+      <div class="card-head">
+        <div class="card-title">已接入城市<span class="card-sub">共 {{ cities.length }} 城 · 可撤销</span></div>
+        <span class="card-tag">软删除</span>
+      </div>
+      <div class="rank-list" style="max-height:480px">
+        <div class="rank-row" v-for="c in cities" :key="c.id">
+          <span class="rank-name">{{ c.name }}</span>
+          <span class="rank-bar"><i :style="{ width: 60 + (c.id % 40) + '%', background: '#2b6cb0' }"></i></span>
+          <button class="btn btn-ghost btn-sm" style="padding:4px 8px;height:auto"
+                  @click="removeCity(c.name)" title="撤销此城市">撤销</button>
+        </div>
+        <div v-if="!cities.length" class="empty">暂无接入城市</div>
+      </div>
+      <div class="kpi-foot">撤销后城市标记为停用，数据保留可恢复；预测模型同步停用。</div>
+    </section>
+
+    <section class="card col-4">
+      <div class="card-head">
+        <div class="card-title">数据质量<span class="card-sub">近 30 天</span></div>
+      </div>
+      <div v-if="!quality" class="chart-loading"><span class="spinner"></span>统计中</div>
+      <template v-else>
+        <div class="pollutant-grid" style="grid-template-columns:1fr 1fr">
+          <div class="pollutant">
+            <div class="pollutant-name">空气记录</div>
+            <div class="pollutant-value">{{ quality.air_records }}<small>条</small></div>
+          </div>
+          <div class="pollutant">
+            <div class="pollutant-name">气象记录</div>
+            <div class="pollutant-value">{{ quality.weather_records }}<small>条</small></div>
+          </div>
+          <div class="pollutant">
+            <div class="pollutant-name">完整率</div>
+            <div class="pollutant-value">{{ quality.completeness }}<small>%</small></div>
+          </div>
+          <div class="pollutant">
+            <div class="pollutant-name">平均 AQI</div>
+            <div class="pollutant-value">{{ quality.avg_aqi }}</div>
+          </div>
+        </div>
+        <div class="insight" style="margin-top:14px">
+          最近同步：{{ quality.latest_sync.time || '暂无' }}<br>
+          状态：{{ quality.latest_sync.status }} · 来源 {{ quality.latest_sync.source }}<br>
+          写入记录：{{ quality.latest_sync.records }} 条
+        </div>
+        <div class="kpi-foot" v-if="quality.latest_sync.stats && quality.latest_sync.stats.air">
+          原始 {{ quality.latest_sync.stats.air.raw }} 条 · 去重 {{ quality.latest_sync.stats.air.duplicates }} ·
+          补时次 {{ quality.latest_sync.stats.air.filled_hours }} · 修正异常 {{ quality.latest_sync.stats.air.outliers }}
+        </div>
+      </template>
+    </section>
+
+    <section class="card col-12">
+      <div class="card-head">
+        <div class="card-title">同步日志<span class="card-sub">最近 30 次</span></div>
+        <span class="card-tag">状态与耗时监控</span>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>开始时间</th><th>城市</th><th>来源</th><th>记录数</th><th>耗时</th><th>状态</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr v-for="item in logs" :key="item.id">
+              <td>{{ item.started_at }}</td>
+              <td>{{ item.city }}</td>
+              <td>{{ item.source }}</td>
+              <td class="num">{{ item.records }}</td>
+              <td class="num">{{ item.duration_ms }} ms</td>
+              <td>
+                <span class="tag-level" :style="{ color: item.status === 'success' ? '#22e0a1' : (item.status === 'partial' ? '#ffc861' : '#ff6b7f') }">
+                  {{ item.status_text }}
+                </span>
+              </td>
+              <td style="max-width:360px;white-space:normal">{{ item.message }}</td>
+            </tr>
+            <tr v-if="!logs.length"><td colspan="7" style="text-align:center;color:#7a90ad">暂无同步记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card col-12">
+      <div class="card-head">
+        <div class="card-title">监测数据明细<span class="card-sub">{{ city }} · 共 {{ total }} 条</span></div>
+        <div class="segmented">
+          <button v-for="item in levels" :key="item.value"
+                  :class="{ 'is-active': level === item.value }" @click="changeLevel(item.value)">{{ item.label }}</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>时间</th><th>AQI</th><th>等级</th><th>首要污染物</th><th>PM2.5</th><th>PM10</th><th>O₃</th><th>NO₂</th><th>SO₂</th><th>CO</th><th>气温</th><th>湿度</th><th>风速</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, index) in records" :key="index">
+              <td>{{ item.timestamp }}</td>
+              <td class="num" style="color:#3ddcff">{{ item.aqi }}</td>
+              <td><span class="tag-level" :style="{ color: levelColor(item.level) }">{{ item.level }}</span></td>
+              <td>{{ item.primary_pollutant || '--' }}</td>
+              <td class="num">{{ item.pm2_5 }}</td>
+              <td class="num">{{ item.pm10 }}</td>
+              <td class="num">{{ item.o3 }}</td>
+              <td class="num">{{ item.no2 }}</td>
+              <td class="num">{{ item.so2 }}</td>
+              <td class="num">{{ item.co }}</td>
+              <td class="num">{{ item.temperature ?? '--' }}</td>
+              <td class="num">{{ item.humidity ?? '--' }}</td>
+              <td class="num">{{ item.wind_speed ?? '--' }}</td>
+            </tr>
+            <tr v-if="!records.length"><td colspan="13" style="text-align:center;color:#7a90ad">暂无数据</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pagination">
+        <span>第 {{ page }} / {{ totalPages }} 页</span>
+        <button class="btn btn-ghost btn-sm" :disabled="page <= 1" @click="loadRecords(page - 1)">上一页</button>
+        <button class="btn btn-ghost btn-sm" :disabled="page >= totalPages" @click="loadRecords(page + 1)">下一页</button>
+      </div>
+    </section>
+  </div>
+{% endverbatim %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/data.js' %}?v=20261123a"></script>{% endblock %}
