@@ -1,7 +1,7 @@
 /* AI 智能助手：会话持久化 + 多会话管理 */
 (function () {
   const STORE_KEY = "airscope:chats";
-  const ACTIVE_KEY = "airscope:activeChat";
+  const ACTIVE_KEY = "airscope:activeChat."+viewer.id;
   const MAX_CHATS = 20;
   const MAX_MESSAGES = 40;
   const online = viewer.id !== "0";

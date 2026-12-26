@@ -20,8 +20,12 @@ Vue.createApp({
    geo=echarts.init(this.$refs.geo);
    geo.on("click",p=>{if(p.data?.city)this.pick(p.data.city);else if(this.provinces.includes(p.name))this.province=p.name});
    window.addEventListener("resize",()=>geo.resize());
-   window.addEventListener("city-change",e=>{if(this.province&&this.selected?.province!==this.rows.find(r=>r.city===e.detail)?.province)this.province="";this.city=e.detail;this.draw();this.trend()});
+   window.addEventListener("city-change",e=>{if(this.province&&this.province!==this.rows.find(r=>r.city===e.detail)?.province)this.province="";this.city=e.detail;this.draw();this.trend()});
    await this.load();
+   if(this.rows.length < AirApp.cities.length/2){
+     const prior=await AirApp.api("/api/cities/",{offset:1});
+     if(prior.ranking.length>this.rows.length)this.offset=1;
+   }
    if(this.dark)setInterval(()=>this.load(),300000);
   }catch(e){this.error=e.message}
  },
@@ -38,7 +42,7 @@ Vue.createApp({
   },
   full(){if(document.fullscreenElement)document.exitFullscreen();else document.querySelector(".main").requestFullscreen()},
   reset(){this.province="";this.draw()},
-  pick(c){this.city=c;AirApp.setCity(c);this.draw();this.trend()},
+  pick(c){if(c!==AirApp.city())AirApp.setCity(c);else{this.city=c;this.draw();this.trend()}},
   async trend(){
    const city=this.city,offset=this.offset;
    try{

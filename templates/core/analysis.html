@@ -45,7 +45,7 @@
     </section>
     <section class="card kpi col-3">
       <div class="kpi-label"><i>S</i>参与分析样本</div>
-      <div class="kpi-value">{{ correlation ? correlation.samples : '--' }}<small>组</small></div>
+      <div class="kpi-value">{{ correlation.samples ?? '—' }}<small>组</small></div>
       <div class="kpi-foot">空气质量与气象按小时对齐后计算</div>
     </section>
 
@@ -55,6 +55,7 @@
         <span class="card-tag">蓝负 / 绿正</span>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>正在计算相关系数</div>
+      <div class="empty" v-else-if="!correlation.samples">暂无同一时段的气象数据，待同步后分析</div>
       <div v-else class="chart h-420" ref="heatmap"></div>
     </section>
 
@@ -107,6 +108,7 @@
         <span class="card-tag">点的颜色表示 AQI 等级</span>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
+      <div class="empty" v-else-if="!correlation.samples">暂无同一时段的气象数据，待同步后分析</div>
       <div v-else class="chart h-260" ref="scatter"></div>
     </section>
 

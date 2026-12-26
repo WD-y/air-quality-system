@@ -355,6 +355,8 @@ class AssistantView(BaseAPIView):
             return Response({"detail": "问题不能为空"}, status=status.HTTP_400_BAD_REQUEST)
         if not isinstance(history, list):
             history = []
+        if city is not None and not isinstance(city, str):
+            raise ValueError("城市应为文本")
         if len(question) > 500:
             raise ValueError("问题请限制在 500 字以内")
         from assistant import llm

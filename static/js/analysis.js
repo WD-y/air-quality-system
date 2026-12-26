@@ -66,9 +66,9 @@
         try {
           const params = { city: this.city, days: this.days };
           const [correlation, pattern, scatterData, quality] = await Promise.all([
-            AirApp.api("/api/analysis/correlation/", params),
+            AirApp.api("/api/analysis/correlation/", params).catch(()=>({})),
             AirApp.api("/api/analysis/pattern/", params),
-            AirApp.api("/api/analysis/scatter/", params),
+            AirApp.api("/api/analysis/scatter/", params).catch(()=>({})),
             AirApp.api("/api/analysis/quality/", params),
           ]);
           if(params.city!==this.city||params.days!==this.days)return;
