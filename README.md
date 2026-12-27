@@ -1,20 +1,22 @@
 # 晴知 AirSense
 
-全国城市空气质量与气象数据智能分析及预测系统，Python 课程项目。面向普通市民与关注儿童、老年人等敏感人群的家庭。可以查看城市空气、比较地区差异，了解哪些时段的预测更低，并核对预测方法的历史表现。
+全国城市空气质量与气象数据分析及预测系统。首页集中展示实时空气质量、六项污染物和气象条件，支持查看逐小时趋势、全国排名、未来 24 小时预测、污染等级分布和日均 AQI。
 
-![晴知首页](docs/home.png)
+![晴知 AirSense 首页总览 · 宜宾，三排八卡布局](docs/home-overview.png)
+
+图为 2026 年 12 月 27 日的运行截图。实际数据随城市、采集时间和可用来源变化。
 
 ## 启动演示
 
-Windows 使用 64 位 Python 3.12 及以上版本，本次实测环境为 Python 3.14。已有项目双击 **start.cmd**，或在项目根目录运行以下命令。
+Windows 使用 64 位 Python 3.12 及以上版本，本次实测环境为 Python 3.14。在 GitHub 选择 **Code → Download ZIP** 并完整解压，或使用 Git 克隆仓库。进入含有 manage.py 的文件夹，双击 **start.cmd**，或在项目根目录运行以下命令。
 
 ```powershell
 .\start.cmd
 ```
 
-浏览器访问 [新版晴知](http://127.0.0.1:8001/)。启动脚本和不带端口的 `python manage.py runserver` 均使用 8001，可以同时在 8000 运行旧版 AirScope。若 PyCharm 启动配置中手动指定过端口，请改为 8001 或清空端口参数。临时换端口可用 `.\start.cmd --port 8010`。
+浏览器访问 [晴知首页](http://127.0.0.1:8001/)。启动脚本和不带端口的 `python manage.py runserver` 均使用 8001。若 PyCharm 启动配置中手动指定过端口，请改为 8001 或清空端口参数。临时换端口可用 `.\start.cmd --port 8010`。
 
-两版数据库独立。请在[新版个人中心](http://127.0.0.1:8001/account/)使用本项目注册的用户名登录。若忘记本机账号密码，可在本项目根目录执行 `.\.venv\Scripts\python.exe manage.py changepassword 用户名`，按提示在终端输入两次新密码，输入时不回显。修改密码保留收藏和偏好。
+首次运行会创建本地数据库。请在[个人中心](http://127.0.0.1:8001/account/)注册或登录本机账号。若忘记本机账号密码，可在本项目根目录执行 `.\.venv\Scripts\python.exe manage.py changepassword 用户名`，按提示在终端输入两次新密码，输入时不回显。修改密码保留收藏和偏好。
 
 从源码包首次启动时，脚本在没有虚拟环境的情况下尝试通过 Windows 的 py 命令创建环境并安装依赖。随后迁移数据库，在无有效记录时联网采集两天全国归档和八个示例城市的气象与空气数据，训练示例模型。首次耗时取决于网络和硬件。网络不可用时保留上次的记录。仅有历史归档的地点不会展示缺少气象输入的相关性分析。
 
@@ -61,7 +63,7 @@ py -3 -m venv .venv
 - [Open-Meteo](https://open-meteo.com/) 与 [CAMS](https://open-meteo.com/en/docs/air-quality-api) 提供气象及空气模型数据。估算值按 [HJ 633—2026](https://www.mee.gov.cn/ywgz/fgbz/bz/bzwb/jcffbz/202602/t20260225_1144441.shtml) 小时口径计算。模型估算、小时 AQI 均值、自动提示都不能代替官方发布或专业建议。
 - 地图边界来自 [DataV.GeoAtlas](https://datav.aliyun.com/portal/school/atlas/atlas_aigc) 的高德开放平台数据，仅供课程学习交流。地图统计包括系统已接入的部分区县和乡镇。开展公开发布或商业使用前需核实相关许可。
 
-![监测大屏](docs/screen.png)
+![全国空气质量监测大屏与城市排名](docs/monitoring.png)
 
 ## 技术与提交材料
 
@@ -69,4 +71,4 @@ py -3 -m venv .venv
 - [测试、性能与预测评估](docs/测试与评估.md) · [338 个地点逐项数据](docs/城市评估.csv)
 - [两分钟演示分镜及解说词](docs/视频分镜.md)
 
-仓库排除了 .env、.local、虚拟环境、日志、SQLite 数据库和模型产物。保持提交记录的源码可直接从 Git 仓库导出。已训练的本地模型应只从可信来源载入。课程报告格式和小组实际分工待补充。
+仓库排除了 .env、.local、虚拟环境、日志、SQLite 数据库和模型产物。已训练的本地模型应只从可信来源载入。
