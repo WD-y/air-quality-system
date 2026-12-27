@@ -1,14 +1,19 @@
 {% extends "base.html" %}
-{% load static %}
+{% load assets %}
 
 {% block title %}AI 助手{% endblock %}
 {% block page_title %}AI 空气质量助手{% endblock %}
 {% block page_sub %}自然语言问答 · 城市数据检索 · 预测解读{% endblock %}
 
 {% block content %}
-<div id="assistantApp">
+<div id="assistantApp" v-cloak>
   {% verbatim %}
-  <div class="chat-shell">
+  <div v-if="restoring" class="card chart-loading" role="status"><span class="spinner"></span>正在读取对话…</div>
+  <div v-else-if="restoreFailed" class="card empty" role="alert">
+    无法读取历史对话，已暂停写入。请检查{{ logged ? "登录状态" : "浏览器存储设置" }}后重试。
+    <button class="btn btn-primary btn-sm" @click="restore">重试</button>
+  </div>
+  <div v-else class="chat-shell">
     <aside class="chat-sessions">
       <button class="btn btn-primary btn-block" type="button" @click="newChat" :disabled="sending">
         <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -76,4 +81,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="{% static 'js/assistant.js' %}?v=20261116a"></script>{% endblock %}
+{% block scripts %}<script src="{% asset 'js/assistant.js' %}"></script>{% endblock %}

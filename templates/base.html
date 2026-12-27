@@ -1,4 +1,4 @@
-{% load static %}
+{% load assets %}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>{% block title %}总览{% endblock %} · 晴知 AirSense 空气质量智能分析平台</title>
-  <link rel="stylesheet" href="/static/vendor/element.css">
-  <link rel="stylesheet" href="{% static 'css/app.css' %}?v=20261123b">
-  <link rel="stylesheet" href="/static/css/sense.css">
+  <link rel="stylesheet" href="{% asset 'vendor/element.css' %}">
+  <link rel="stylesheet" href="{% asset 'css/app.css' %}">
+  <link rel="stylesheet" href="{% asset 'css/sense.css' %}">
 </head>
 <body class="page-{{ active }}">
 <div hidden>{% csrf_token %}</div>
@@ -89,6 +89,13 @@
   {% if active != "dashboard" and active != "screen" %}<header class="heading"><h1>{% block page_title %}个人中心{% endblock %}</h1><small>{% block page_sub %}管理偏好、站内提醒与历史{% endblock %}</small></header>{% endif %}
   {% block pre_content %}{% endblock %}
   {% block content %}{% endblock %}
+  {% if active != "account" %}
+  <div id="pageStatus" class="card empty" role="status">
+    <span>正在加载页面…</span>
+    <noscript>请启用 JavaScript 后重新打开页面。</noscript>
+    <button type="button" class="btn btn-primary" onclick="location.reload()" hidden>重新加载</button>
+  </div>
+  {% endif %}
 </div>
 
 <div id="toastHost" class="toast-host"></div>
@@ -118,10 +125,23 @@
   window.viewer = {id: "{{ user.pk|default:0 }}", staff: {{ user.is_staff|yesno:"true,false" }}, qwen:{{ qwen|yesno:"true,false" }}, ...JSON.parse(document.getElementById("prefs").textContent)};
   window.__ACTIVE__ = "{{ active }}";
 </script>
-<script src="{% static 'vendor/echarts.min.js' %}"></script>
-<script src="{% static 'vendor/vue.global.prod.js' %}"></script>
-<script src="{% static 'js/charts.js' %}?v=20261117d"></script>
-<script src="{% static 'js/app.js' %}?v=20261123b"></script>
+<script src="{% asset 'vendor/echarts.min.js' %}"></script>
+<script src="{% asset 'vendor/vue.global.prod.js' %}"></script>
+<script src="{% asset 'js/charts.js' %}"></script>
+<script src="{% asset 'js/app.js' %}"></script>
 {% block scripts %}{% endblock %}
+<script>
+  const statusBox = document.getElementById("pageStatus");
+  if (statusBox) {
+    const root = document.querySelector(".main > [data-v-app]");
+    if (root?.childElementCount && window.AirApp && window.echarts && window.Charts) {
+      statusBox.remove();
+    } else {
+      if (root) root.before(statusBox);
+      statusBox.querySelector("span").textContent = "页面组件加载失败，请检查本地服务后重试。";
+      statusBox.querySelector("button").hidden = false;
+    }
+  }
+</script>
 </body>
 </html>

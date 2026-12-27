@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% load static %}
+{% load assets %}
 
 {% block title %}数据分析{% endblock %}
 {% block page_title %}空气质量数据分析{% endblock %}
 {% block page_sub %}相关性挖掘 · 时段规律 · 气象影响因子{% endblock %}
 
 {% block content %}
-<div id="analysisApp">
+<div id="analysisApp" v-cloak>
 {% verbatim %}
   <div class="grid">
     <section class="card col-12" style="padding:14px 20px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-        <div class="card-title">分析样本<span class="card-sub">{{ city }} · 近 {{ days }} 天 ·
-          <span v-if="correlation">{{ correlation.data_range?.start?.slice(5, 10) }} ~ {{ correlation.data_range?.end?.slice(5, 10) }}</span>
+        <div class="card-title">分析样本<span class="card-sub">{{ city }} · 近 {{ days }} 天
+          <span v-if="!loading && pattern.data_range"> · {{ pattern.data_range.start.slice(5, 10) }} ~ {{ pattern.data_range.end.slice(5, 10) }}</span>
         </span></div>
         <div class="segmented">
           <button v-for="item in [7, 14, 30, 60]" :key="item"
@@ -23,11 +23,25 @@
 
     <section class="card col-12">
       <div class="card-head"><div class="card-title">多城市对比 <span class="card-sub">按北京时间对齐 · 监测归档及模型估算</span></div>
-      <div class="segmented"><button v-for="(label,k) in {aqi:'AQI',pm2_5:'PM2.5',pm10:'PM10',o3:'O₃'}" :class="{'is-active':metric===k}" @click="metric=k;compare()">{{ label }}</button></div></div>
-      <el-select v-model="selected" filterable multiple :multiple-limit="6" @change="compare" placeholder="搜索城市，最多 6 个" style="max-width:580px"><el-option v-for="n in names" :key="n" :value="n" :label="n"></el-option></el-select>
-      <div class="chart h-260" ref="compare"></div>
-      <small>有效样本月均 AQI（非完整月不作同比）　<span v-for="m in pattern.months">{{ m.month }} 为 {{ m.mean }} · {{ m.count }} 小时　</span></small>
+      <div class="segmented"><button v-for="(label,k) in {aqi:'AQI',pm2_5:'PM2.5',pm10:'PM10',o3:'O₃'}" :class="{'is-active':metric===k}" @click="metric=k">{{ label }}</button></div></div>
+      <el-select aria-label="对比城市" v-model="selected" filterable multiple :multiple-limit="6" @change="compare" placeholder="搜索城市，最多 6 个" style="max-width:580px"><el-option v-for="n in names" :key="n" :value="n" :label="n"></el-option></el-select>
+      <div v-if="!selected.length" class="empty" role="status">请在上方选择要对比的城市，最多 6 个。</div>
+      <div v-else-if="compareError" class="empty" role="alert">
+        {{ compareError }} <button class="btn btn-ghost btn-sm" @click="compare">重试</button>
+      </div>
+      <div v-else-if="!comparison" class="chart-loading" role="status"><span class="spinner"></span>正在加载城市数据</div>
+      <div v-else-if="!series.length" class="empty" role="status">所选城市暂无该指标的有效数据，请切换指标或城市。</div>
+      <template v-else>
+        <div class="chart h-260" ref="compare"></div>
+        <p v-if="missingCities.length" class="kpi-foot">{{ missingCities.join("、") }} 暂无该指标的有效数据。</p>
+      </template>
+      <small v-if="!loading && pattern.months?.length">{{ city }}月均 AQI（按有效小时计算，非完整月不作同比）　<span v-for="m in pattern.months">{{ m.month }} 为 {{ m.mean }} · {{ m.count }} 小时　</span></small>
     </section>
+    <section v-if="analysisError" class="card col-12 empty" role="alert">
+      {{ city }}分析数据暂不可用，{{ analysisError }}
+      <button class="btn btn-ghost btn-sm" @click="load">重试</button>
+    </section>
+    <template v-else>
     <section class="card kpi col-3">
       <div class="kpi-label"><i>A</i>区间平均 AQI</div>
       <div class="kpi-value">{{ quality ? quality.avg_aqi : '--' }}<small>AQI</small></div>
@@ -108,7 +122,7 @@
         <span class="card-tag">点的颜色表示 AQI 等级</span>
       </div>
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
-      <div class="empty" v-else-if="!correlation.samples">暂无同一时段的气象数据，待同步后分析</div>
+      <div class="empty" v-else-if="!scatterData.points?.length">暂无可对齐的风速与 PM2.5 数据</div>
       <div v-else class="chart h-260" ref="scatter"></div>
     </section>
 
@@ -119,9 +133,10 @@
       <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
       <div v-else class="chart h-260" ref="calendar"></div>
     </section>
+    </template>
   </div>
 {% endverbatim %}
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="/static/vendor/element.min.js"></script><script src="{% static 'js/analysis.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="{% asset 'vendor/element.min.js' %}"></script><script src="{% asset 'js/analysis.js' %}"></script>{% endblock %}

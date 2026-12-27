@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% load assets %}
 {% block title %}全国空气质量{% endblock %}
 {% block page_title %}全国空气地图{% endblock %}
 {% block page_sub %}同一时段对比 · 点击省份查看本省，点击城市圆点查看详情{% endblock %}
 {% block content %}
-<div id="atlas" v-cloak>{% verbatim %}
+<div id="atlas" v-cloak data-map-url="{% asset 'vendor/china.json' %}">{% verbatim %}
 <div class="wallhead" v-if="dark"><span>AIR SENSE　/　CHINA</span><h1>全国城市空气质量监测</h1>
 <div>{{ clock }}　<button class="chip" @click="full">全屏</button></div></div>
 <div class="maptools">
@@ -46,4 +47,4 @@
 </div>
 {% endverbatim %}</div>
 {% endblock %}
-{% block scripts %}<script src="/static/js/map.js"></script>{% endblock %}
+{% block scripts %}<script src="{% asset 'js/map.js' %}"></script>{% endblock %}

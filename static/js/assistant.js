@@ -29,6 +29,8 @@
         city: AirApp.city(),
         input: "",logged:online,qwen:viewer.qwen,
         sending: false,
+        restoring: true,
+        restoreFailed: false,
         messages: [],
         chats: [],
         activeId: "",
@@ -47,7 +49,6 @@
         this.refreshWelcome();
       });
       window.addEventListener("resize", () => this.renderCharts());
-      this.$nextTick(() => this.renderCharts());
     },
     methods: {
       welcome() {
@@ -68,25 +69,34 @@
         }
       },
       async restore() {
-        let stored = [];
+        this.restoring = true;
+        this.restoreFailed = false;
         try {
-          stored = online ? (await AirApp.api("/api/preferences/")).chats : JSON.parse(localStorage.getItem(STORE_KEY) || "[]") || [];
-        } catch (error) {
-          if(online){AirApp.toast("会话未载入，刷新后重试","error");return}
-          stored = [];
-        }
-        if (Array.isArray(stored) && stored.length) {
+          const stored = online ? (await AirApp.api("/api/preferences/")).chats : JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+          if (!Array.isArray(stored) || stored.some(chat =>
+            !Array.isArray(chat?.messages) || chat.messages.some(msg => typeof msg?.text !== "string")
+          )) throw new Error("会话格式无效");
+          if (!stored.length) {
+            this.newChat();
+            return;
+          }
           this.chats = stored.map((chat) => ({
             id: chat.id || "c" + Date.now() + Math.floor(Math.random() * 1000),
             title: chat.title || "新对话",
-            messages: Array.isArray(chat.messages) ? chat.messages : [],
+            messages: chat.messages,
           }));
           const last = localStorage.getItem(ACTIVE_KEY);
           const target = this.chats.find((item) => item.id === last) || this.chats[0];
           this.activeId = target.id;
           this.messages = target.messages;
-        } else {
-          this.newChat();
+          if (!this.messages.length) this.messages.push({ role: "bot", welcome: true, text: this.welcome(), time: stamp() });
+          if (this.messages.length === 1 && this.messages[0].welcome) this.messages[0].text = this.welcome();
+        } catch (error) {
+          this.restoreFailed = true;
+        } finally {
+          this.restoring = false;
+          this.$nextTick(() => this.renderCharts());
+          this.scrollBottom();
         }
       },
       newChat() {

@@ -5,8 +5,8 @@
       return {
         city: AirApp.city(),
         horizon: 24,
-        forecast: { forecast: { peak: 0, peak_level: { level: "" }, times: [], actual: { times: [] } }, model: {} },
-        model: {},
+        forecast: null,
+        model: null,
         history: [],staff:viewer.staff,checks:[],
         loading: true,
         error: "",
@@ -38,31 +38,36 @@
         return m + "m " + sec + "s";
       },
       async load() {
+        const city = this.city;
         this.loading = true;
         this.error = "";
+        this.forecast = this.model = null;
+        this.history = [];
+        this.checks = [];
+        this.loadHistory();
         try {
-          const result = await AirApp.api("/api/forecast/", { city: this.city, hours: 24 });
-          if (result.city.name !== this.city) return;
+          const result = await AirApp.api("/api/forecast/", { city, hours: 24 });
+          if (city !== this.city) return;
+          if (!result?.forecast?.times?.length) throw new Error("暂无预测数据，请稍后重试。");
           this.forecast = result;
           this.model = result.model;
           this.loading = false;
           this.$nextTick(() => this.renderCharts());
         } catch (error) {
-          this.error = /样本/.test(error.message)
-            ? "该城市暂无预测模型：历史数据不足（至少需要 200 条）。可点击右上角「同步数据」扩充历史后再训练。"
-            : error.message;
+          if (city !== this.city) return;
+          this.error = error.message;
           this.loading = false;
-          this.forecast = null;
-          this.model = null;
         }
-        this.loadHistory();
       },
       async loadHistory() {
+        const city = this.city;
         try {
-          const result = await AirApp.api("/api/forecast/history/", { city: this.city });
-          this.history = result.models || [];this.checks = result.checks || [];
+          const result = await AirApp.api("/api/forecast/history/", { city });
+          if (city !== this.city) return;
+          this.history = result.models || [];
+          this.checks = result.checks || [];
         } catch (error) {
-          this.history = [];
+          if (city === this.city) AirApp.toast("预测记录暂时无法加载", "error");
         }
       },
       displayForecast() {

@@ -1,12 +1,17 @@
 """页面与 REST API 冒烟测试。"""
 
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from django.conf import settings
 from django.core.cache import cache
+from django.template.loader import render_to_string
 from django.test import TestCase
 from django.utils import timezone
 
 from analytics.aqi import compute_aqi
+from core.templatetags.assets import asset
 from datahub.models import AirQualityRecord, City, WeatherRecord
 
 
@@ -66,10 +71,34 @@ class APISmokeTest(TestCase):
         cache.clear()
 
     def test_pages_render(self):
-        for path in ["/", "/analysis/", "/forecast/", "/data/", "/assistant/"]:
-            with self.subTest(path=path):
+        for page in ["dashboard", "map", "screen", "analysis", "forecast", "data", "assistant"]:
+            with self.subTest(page=page):
+                path = "/" if page == "dashboard" else f"/{page}/"
                 response = self.client.get(path)
-                self.assertEqual(response.status_code, 200)
+                script = "map" if page == "screen" else page
+                for name in ["js/app.js", "js/charts.js", f"js/{script}.js", "css/app.css", "css/sense.css"]:
+                    url = asset(name)
+                    self.assertIn("?v=", url)
+                    self.assertContains(response, f'"{url}"')
+                self.assertContains(response, 'id="pageStatus"')
+
+    def test_template_and_script_update_together(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            template = root / "sample.html"
+            script = root / "sample.js"
+            config = {**settings.TEMPLATES[0], "DIRS": [root]}
+            with self.settings(TEMPLATES=[config], STATICFILES_DIRS=[root]):
+                tag = "{% load assets %}{% asset 'sample.js' %}"
+                template.write_text("old " + tag, encoding="utf-8")
+                script.write_text("old", encoding="utf-8")
+                old_url = asset("sample.js")
+                self.assertEqual(render_to_string("sample.html"), "old " + old_url)
+                template.write_text("new " + tag, encoding="utf-8")
+                script.write_text("updated", encoding="utf-8")
+                new_url = asset("sample.js")
+                self.assertNotEqual(new_url, old_url)
+                self.assertEqual(render_to_string("sample.html"), "new " + new_url)
 
     def test_cities_api(self):
         payload = self.client.get("/api/cities/").json()

@@ -1,11 +1,16 @@
 /* 数据管理页 */
 (function () {
+  let recordsRequest = 0;
   const app = Vue.createApp({
     data() {
       return {
         city: AirApp.city(),
         cities: [],
-        syncDays: 30, staff:viewer.staff, stats:{}, progress:"",
+        syncDays: 30, staff:viewer.staff, stats: null, progress:"",
+        logsFailed: false,
+        qualityFailed: false,
+        failedPage: null,
+        fetching: false,
         syncing: false,
         syncResults: [],
         quality: null,
@@ -68,22 +73,33 @@
         await Promise.all([this.loadQuality(), this.loadLogs(), this.loadRecords(1)]);
       },
       async loadQuality() {
+        const city = this.city;
+        this.quality = null;
+        this.qualityFailed = false;
         try {
-          this.quality = await AirApp.api("/api/analysis/quality/", { city: this.city, days: 30 });
+          const result = await AirApp.api("/api/analysis/quality/", { city, days: 30 });
+          if (city === this.city) this.quality = result;
         } catch (error) {
-          this.quality = null;
+          if (city === this.city) this.qualityFailed = true;
         }
       },
       async loadLogs() {
+        this.logsFailed = false;
         try {
           const result = await AirApp.api("/api/sync/logs/");
           this.stats = result;
           this.logs = result.logs || [];
         } catch (error) {
+          this.logsFailed = true;
+          this.stats = null;
           this.logs = [];
         }
       },
       async loadRecords(page) {
+        const request = ++recordsRequest;
+        this.fetching = true;
+        this.failedPage = null;
+        this.records = [];
         try {
           const result = await AirApp.api("/api/records/", {
             city: this.city,
@@ -91,13 +107,17 @@
             page_size: this.pageSize,
             level: this.level,
           });
+          if (request !== recordsRequest) return;
           this.records = result.rows || [];
           this.total = result.total || 0;
           this.page = result.page || 1;
         } catch (error) {
-          this.records = [];
+          if (request !== recordsRequest) return;
+          this.failedPage = page;
           this.total = 0;
-          AirApp.toast(error.message, "error");
+          this.page = 1;
+        } finally {
+          if (request === recordsRequest) this.fetching = false;
         }
       },
       changeLevel(value) {
@@ -127,7 +147,6 @@
           const failed=this.syncResults.filter(r=>r.skipped||r.error).length;
           const total = this.syncResults.reduce((sum, item) => sum + (item.records || 0), 0);
           AirApp.toast("写入 "+total+" 条，失败 "+failed+" 项",failed?"error":"success");
-          await this.loadAll();
           window.dispatchEvent(new CustomEvent("data-synced", { detail: this.city }));
         } catch (error) {
           AirApp.toast("采集失败：" + error.message, "error");

@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% load static %}
+{% load assets %}
 
 {% block title %}趋势预测{% endblock %}
 {% block page_title %}空气质量趋势预测{% endblock %}
 {% block page_sub %}多模型时序验证 · 未来 24 小时 AQI 预警{% endblock %}
 
 {% block content %}
-<div id="forecastApp">
+<div id="forecastApp" v-cloak>
 {% verbatim %}
   <div class="grid">
     <section class="card col-12" style="padding:14px 20px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-        <div class="card-title">预测配置<span class="card-sub">{{ city }} · 最近训练 {{ model?.trained_at }}
+        <div class="card-title">预测配置<span class="card-sub">{{ city }} <span v-if="model?.id">· 最近训练 {{ model.trained_at }}</span>
           <span v-if="forecast?.training_duration_ms">· 训练耗时 {{ fmtMs(forecast.training_duration_ms) }}</span>
           <span v-if="forecast?.prediction_duration_ms">· 预测耗时 {{ fmtMs(forecast.prediction_duration_ms) }}</span>
         </span></div>
@@ -30,6 +30,13 @@
       </div>
     </section>
 
+    <div v-if="loading" class="card col-12 chart-loading" role="status"><span class="spinner"></span>正在加载{{ city }}预测</div>
+    <div v-else-if="error" class="card col-12 empty" role="alert">
+      {{ city }}预测暂不可用，{{ error }}
+      <button class="btn btn-ghost btn-sm" @click="load">重试</button>
+    </div>
+    <template v-else>
+    <template v-if="model?.id">
     <section class="card kpi col-3">
       <div class="kpi-label"><i>MAE</i>平均绝对误差</div>
       <div class="kpi-value">{{ model ? model.mae : '--' }}<small>AQI</small></div>
@@ -51,6 +58,7 @@
       <div class="kpi-foot">正值表示比持续性预测误差更低</div>
     </section>
 
+    </template>
     <section class="card col-8">
       <div class="card-head">
         <div class="card-title">AQI 历史与预测<span class="card-sub">
@@ -59,9 +67,8 @@
         </span></div>
         <span class="card-tag" v-if="forecast">{{ horizon }}h 峰值 {{ forecast.forecast.aqi?.length ? Math.max(...forecast.forecast.aqi.slice(0,horizon)) : "—" }}</span>
       </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>模型推理中</div>
-      <div v-else-if="error" class="empty">{{ error }}</div>
-      <div v-else class="chart h-360" ref="chart"></div>
+      <p v-if="forecast.stale" class="insight">数据更新有延迟，图中为历史时点的预测，不用于当前出行。</p>
+      <div class="chart h-360" ref="chart"></div>
     </section>
 
     <section class="card col-4">
@@ -75,7 +82,8 @@
         </div>
         <div class="method-item">
           <i>DB</i>
-          <div><strong>训练样本 {{ model.samples }} 条</strong><p>最近一次训练：{{ model.trained_at }}，图中阴影采用验证集绝对误差的 90% 分位数。</p></div>
+          <div v-if="model.id"><strong>训练样本 {{ model.samples }} 条</strong><p>最近一次训练：{{ model.trained_at }}，图中阴影采用验证集绝对误差的 90% 分位数。</p></div>
+          <div v-else><strong>当前使用持续性基线</strong><p>{{ model.trained_at }}，各时刻沿用最近一次 AQI，暂不显示模型评估指标。</p></div>
         </div>
         <div class="method-item">
           <i>FX</i>
@@ -92,29 +100,27 @@
       <div class="card-head"><div class="card-title">五种方法对照 <span class="card-sub">测试起报点 {{ forecast?.test_size || 0 }} 个 · 时间留出 · 误差越小越好</span></div></div>
       <p class="insight" v-if="model?.id && model.mae>model.baseline_mae">本次测试中，验证集优选方法的误差高于持续性基线。请结合最新观测，谨慎解读预测。</p>
       <p v-else-if="model?.id && model.improvement===0" class="insight">本次测试未见误差改善。持续性基线将当前 AQI 延续到各预测时刻。</p>
-      <p v-if="forecast?.stale" class="insight">数据未更新，图中为历史起点的推演，不用于当前出行。</p>
       <div class="table-wrap" v-if="forecast?.scores?.length"><table class="table">
       <thead><tr><th>方法</th><th>验证 MAE</th><th>测试 MAE</th><th>测试 RMSE</th><th>测试 R²</th></tr></thead>
       <tbody><tr v-for="s in forecast.scores"><td>{{ s.name }} <span class="card-tag" v-if="s.name===model.algorithm">验证集优选</span></td><td>{{ s.validation }}</td><td>{{ s.mae }}</td><td>{{ s.rmse }}</td><td>{{ s.r2 }}</td></tr></tbody>
       </table></div><p v-else>暂无可用的对照实验，当前仅展示持续性基线。</p>
       <small>时间选择仅裁剪图表。所有评估指标来自完整预测期。负 R² 表示比测试期均值参照误差更大。</small>
     </section>
-    <section class="card col-6">
+    <section v-if="forecast.metrics?.length" class="card col-6">
       <div class="card-head">
         <div class="card-title">分步长误差对比<span class="card-sub">模型 vs 持续性基线</span></div>
       </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
-      <div v-else class="chart h-260" ref="metrics"></div>
+      <div class="chart h-260" ref="metrics"></div>
     </section>
 
-    <section class="card col-6">
+    <section v-if="forecast.feature_importance?.length" class="card col-6">
       <div class="card-head">
         <div class="card-title">特征重要性 Top 10<span class="card-sub">随机森林 · 全步长</span></div>
       </div>
-      <div v-if="loading" class="chart-loading"><span class="spinner"></span>加载中</div>
-      <div v-else class="chart h-260" ref="importance"></div>
+      <div class="chart h-260" ref="importance"></div>
     </section>
 
+    </template>
     <section class="card col-12">
       <div class="card-head"><div class="card-title">首发预测跟踪 <span class="card-sub">仅用后续到达的监测归档核验</span></div></div>
       <p v-if="!checks.length">暂无可配对的后续监测值。数据到达后显示误差。</p>
@@ -151,4 +157,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="{% static 'js/forecast.js' %}?v=20261123a"></script>{% endblock %}
+{% block scripts %}<script src="{% asset 'js/forecast.js' %}"></script>{% endblock %}

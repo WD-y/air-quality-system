@@ -1,4 +1,4 @@
-[v-cloak]{display:none}
+[v-cloak], #pageStatus [hidden]{display:none}
 :root{--navy:#112f42;--blue:#007e74;--blue-soft:#e8f7f2;--blue-light:#24ac97;--bg:#f3f7f9;--muted:#627989;--line:#dfe9ed;--shadow-sm:0 2px 5px #17364503;--radius:17px;--el-color-primary:#078579}
 .navbar{background:#fff;box-shadow:none;border-bottom:1px solid var(--line)}
 .nav-inner{height:74px;gap:30px;max-width:1500px;white-space:nowrap}

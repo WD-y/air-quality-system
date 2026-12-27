@@ -73,7 +73,13 @@
         boundaryGap: false,
         axisLine: { lineStyle: { color: COLOR.axis } },
         axisTick: { show: false },
-        axisLabel: { color: COLOR.muted, fontSize: 10.5, margin: 12 },
+        axisLabel: {
+          color: COLOR.muted, fontSize: 10.5, margin: 12, hideOverlap: true,
+          interval: labels.length >= 168 ? Math.ceil(labels.length / (10 * 24)) * 24 - 1 : "auto",
+          formatter: value => String(value).replace(
+            /^\d{4}-(\d{2}-\d{2}) (\d{2}:\d{2})$/, labels.length >= 168 ? "$1" : "$1\n$2"
+          ),
+        },
         splitLine: { show: false },
       },
       extra || {}

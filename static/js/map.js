@@ -16,7 +16,7 @@ Vue.createApp({
  async mounted(){
   this.clock=new Date().toLocaleTimeString();setInterval(()=>this.clock=new Date().toLocaleTimeString(),1000);
   try{
-   china=await AirApp.api("/static/vendor/china.json");
+   china=await AirApp.api(document.getElementById("atlas").dataset.mapUrl);
    geo=echarts.init(this.$refs.geo);
    geo.on("click",p=>{if(p.data?.city)this.pick(p.data.city);else if(this.provinces.includes(p.name))this.province=p.name});
    window.addEventListener("resize",()=>geo.resize());

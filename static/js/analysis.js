@@ -1,12 +1,16 @@
 /* 数据分析页 */
 (function () {
+  let compareRequest = 0;
   const app = Vue.createApp({
     data() {
       return {
         city: AirApp.city(),
         names:AirApp.cities,
         selected:[...new Set([AirApp.city(),"上海","广州","北京"])].filter(x=>AirApp.cities.includes(x)).slice(0,3),
-        metric:"aqi", comparison:[],
+        metric: "aqi",
+        comparison: null,
+        compareError: "",
+        analysisError: "",
         days: 30,
         loading: true,
         correlation: {},
@@ -16,6 +20,12 @@
       };
     },
     computed: {
+      series() {
+        return (this.comparison || []).filter(s => s[this.metric]?.some(Number.isFinite));
+      },
+      missingCities() {
+        return this.selected.filter(city => !this.series.some(s => s.city === city));
+      },
       topFactor() {
         if (!this.correlation || !this.correlation.labels) return { name: "", value: "" };
         const labels = this.correlation.labels;
@@ -33,6 +43,9 @@
         return best;
       },
     },
+    watch: {
+      series: { flush: "post", handler: "drawComparison" },
+    },
     mounted() {
       this.load();
       window.addEventListener("city-change", (event) => {
@@ -44,27 +57,39 @@
       window.addEventListener("resize", () => this.renderAll());
     },
     methods: {
-      async compare(){
-        if(!this.selected.length){this.comparison=[];echarts.getInstanceByDom(this.$refs.compare)?.clear();return}
-        const token=this.selected.join(",");
-        const d=this.days;
-        try{
-          const r=await AirApp.api("/api/compare/",{cities:token,hours:d*24});
-          if(token!==this.selected.join(",")||d!==this.days)return;
-          this.comparison=r.series;
-          const times=[...new Set(r.series.flatMap(s=>s.times))].sort();
-          const colors=["#008474","#487cdd","#ea8945","#9655b3","#a25155","#5f7389"];
-          Charts.line(this.$refs.compare,{times,series:r.series.map((s,i)=>{
-            const map=new Map(s.times.map((t,j)=>[t,s[this.metric][j]]));
-            return {name:s.city,color:colors[i],data:times.map(t=>map.get(t)??null)}
-          })});
-        }catch(e){AirApp.toast(e.message,"error")}
+      async compare() {
+        const request = ++compareRequest;
+        this.compareError = "";
+        this.comparison = null;
+        if (!this.selected.length) return;
+        try {
+          const result = await AirApp.api("/api/compare/", {
+            cities: this.selected.join(","), hours: this.days * 24,
+          });
+          if (request === compareRequest) this.comparison = Vue.markRaw(result.series);
+        } catch (error) {
+          if (request === compareRequest) this.compareError = "对比数据加载失败，请重试。";
+        }
+      },
+      drawComparison() {
+        if (!this.$refs.compare) return;
+        const times = [...new Set(this.series.flatMap(s => s.times))].sort();
+        const colors = ["#008474", "#487cdd", "#ea8945", "#9655b3", "#a25155", "#5f7389"];
+        Charts.line(this.$refs.compare, {
+          times,
+          unit: this.metric === "aqi" ? "AQI" : "μg/m³",
+          series: this.series.map(s => {
+            const values = new Map(s.times.map((t, i) => [t, s[this.metric][i]]));
+            return {name: s.city, color: colors[this.selected.indexOf(s.city)], data: times.map(t => values.get(t) ?? null)};
+          }),
+        });
       },
       async load() {
         this.compare();
         this.loading = true;
+        this.analysisError = "";
+        const params = { city: this.city, days: this.days };
         try {
-          const params = { city: this.city, days: this.days };
           const [correlation, pattern, scatterData, quality] = await Promise.all([
             AirApp.api("/api/analysis/correlation/", params).catch(()=>({})),
             AirApp.api("/api/analysis/pattern/", params),
@@ -79,8 +104,9 @@
           this.loading = false;
           this.$nextTick(() => this.renderAll());
         } catch (error) {
-          this.correlation={};this.pattern={};this.quality={};this.scatterData={};
-          AirApp.toast(error.message, "error");
+          if (params.city !== this.city || params.days !== this.days) return;
+          this.correlation = this.pattern = this.quality = this.scatterData = {};
+          this.analysisError = error.message;
           this.loading = false;
         }
       },

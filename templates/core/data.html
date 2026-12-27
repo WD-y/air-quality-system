@@ -1,20 +1,22 @@
 {% extends "base.html" %}
-{% load static %}
+{% load assets %}
 
 {% block title %}数据管理{% endblock %}
 {% block page_title %}数据采集与管理{% endblock %}
 {% block page_sub %}在线抓取 · 清洗入库 · 质量监控{% endblock %}
 
 {% block content %}
-<div id="dataApp">
+<div id="dataApp" v-cloak>
 {% verbatim %}
   <div class="grid">
     <section class="card col-12">
       <div class="card-head"><div class="card-title">公开数据采集 <span class="card-sub">Requests + BeautifulSoup · CSV · REST API</span></div>
         <button v-if="staff" :disabled="syncing" @click="sync(true,'public')" class="btn btn-primary">抓取公告和昨日监测数据</button>
         <span v-else class="card-tag">只读视图 · 采集需管理员权限</span></div>
-      <div class="insight" v-if="stats.bulletin"><a :href="stats.bulletin.url" target="_blank" rel="noopener">{{ stats.bulletin.title }} ↗</a>　全国 PM2.5 均值 {{ stats.bulletin.pm25 }}，PM10 均值 {{ stats.bulletin.pm10 }} μg/m³</div>
-      <p>有效空气记录 {{ stats.air }} 条（监测归档 {{ stats.archive }} 条）　气象记录 {{ stats.weather }} 条　<span v-if="syncing">采集进度 {{ progress }}</span></p>
+      <div class="insight" v-if="stats?.bulletin"><a :href="stats.bulletin.url" target="_blank" rel="noopener">{{ stats.bulletin.title }} ↗</a>　全国 PM2.5 均值 {{ stats.bulletin.pm25 }}，PM10 均值 {{ stats.bulletin.pm10 }} μg/m³</div>
+      <p v-if="logsFailed" role="alert">采集统计和同步日志加载失败。<button class="btn btn-ghost btn-sm" @click="loadLogs">重试</button></p>
+      <p v-else-if="!stats" role="status">正在读取采集统计…</p>
+      <p v-else>有效空气记录 {{ stats.air }} 条（监测归档 {{ stats.archive }} 条）　气象记录 {{ stats.weather }} 条　<span v-if="syncing">采集进度 {{ progress }}</span></p>
       <a href="https://quotsoft.net/air/" class="text-link">全国监测历史归档 ↗</a>　<a href="https://open-meteo.com/" class="text-link">气象与空气估算 · Open-Meteo / CAMS ↗</a>
     </section>
     <section class="card col-8">
@@ -81,7 +83,8 @@
       <div class="card-head">
         <div class="card-title">数据质量<span class="card-sub">近 30 天</span></div>
       </div>
-      <div v-if="!quality" class="chart-loading"><span class="spinner"></span>统计中</div>
+      <div v-if="qualityFailed" class="empty" role="alert">数据质量加载失败<button class="btn btn-ghost btn-sm" @click="loadQuality">重试</button></div>
+      <div v-else-if="!quality" class="chart-loading"><span class="spinner"></span>统计中</div>
       <template v-else>
         <div class="pollutant-grid" style="grid-template-columns:1fr 1fr">
           <div class="pollutant">
@@ -135,7 +138,7 @@
               </td>
               <td style="max-width:360px;white-space:normal">{{ item.message }}</td>
             </tr>
-            <tr v-if="!logs.length"><td colspan="7" style="text-align:center;color:#7a90ad">暂无同步记录</td></tr>
+            <tr v-if="!logs.length"><td colspan="7" style="text-align:center;color:#7a90ad">{{ logsFailed ? "日志暂不可用" : stats ? "暂无同步记录" : "正在读取日志…" }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -170,14 +173,17 @@
               <td class="num">{{ item.humidity ?? '--' }}</td>
               <td class="num">{{ item.wind_speed ?? '--' }}</td>
             </tr>
-            <tr v-if="!records.length"><td colspan="13" style="text-align:center;color:#7a90ad">暂无数据</td></tr>
+            <tr v-if="!records.length"><td colspan="14" style="text-align:center;color:var(--muted)">
+              <span v-if="failedPage" role="alert">明细加载失败 <button class="btn btn-ghost btn-sm" @click="loadRecords(failedPage)">重试</button></span>
+              <span v-else role="status">{{ fetching ? "正在读取明细…" : "当前筛选条件下暂无数据" }}</span>
+            </td></tr>
           </tbody>
         </table>
       </div>
       <div class="pagination">
         <span>第 {{ page }} / {{ totalPages }} 页</span>
-        <button class="btn btn-ghost btn-sm" :disabled="page <= 1" @click="loadRecords(page - 1)">上一页</button>
-        <button class="btn btn-ghost btn-sm" :disabled="page >= totalPages" @click="loadRecords(page + 1)">下一页</button>
+        <button class="btn btn-ghost btn-sm" :disabled="fetching || page <= 1" @click="loadRecords(page - 1)">上一页</button>
+        <button class="btn btn-ghost btn-sm" :disabled="fetching || page >= totalPages" @click="loadRecords(page + 1)">下一页</button>
       </div>
     </section>
   </div>
@@ -185,4 +191,4 @@
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="{% static 'js/data.js' %}?v=20261123a"></script>{% endblock %}
+{% block scripts %}<script src="{% asset 'js/data.js' %}"></script>{% endblock %}
