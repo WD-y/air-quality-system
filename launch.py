@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from config import DEFAULT_PORT
+
 
 def manage(*args):
     subprocess.run([sys.executable, "manage.py", *args], check=True)
@@ -15,7 +17,7 @@ def manage(*args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lan", type=ipaddress.IPv4Address, help="本机局域网 IPv4 地址")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
     os.chdir(Path(__file__).parent)
     if args.lan:

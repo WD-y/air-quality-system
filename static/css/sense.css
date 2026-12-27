@@ -37,7 +37,7 @@
 .poll span{text-align:right;font:16px var(--mono)}.poll div,.poll i{display:block;height:7px;background:var(--bg);border-radius:5px}
 .home small{color:#567281}.week b{font:600 32px var(--mono);color:var(--blue);margin-right:10px}
 .account h2{font-size:20px;margin:12px 0}.account label,.account form,.account p{display:block;margin:14px 0}.account input,.account select,.maptools select{border:1px solid var(--line);padding:9px;background:white;border-radius:8px;display:block;width:100%;margin:7px 0;font:14px var(--font)}
-.account a,.account .errorlist{color:var(--blue)}.account .chip{display:inline-block}
+.account a{color:var(--blue)}.account .errorlist li{color:#b33530;line-height:1.6}.account .chip{display:inline-block}
 .kpi-value{font:600 28px var(--mono);margin-top:14px;color:var(--navy)}
 .kpi-value small{font:13px var(--font);margin-left:5px}.kpi-label{color:var(--muted)}.kpi-label i{display:none}
 .method-item,.step{display:flex;gap:14px;margin:15px 0;align-items:baseline}

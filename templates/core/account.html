@@ -15,7 +15,9 @@
 <button class="btn btn-ghost" name="action" value="logout">退出登录</button></form>
 {% else %}
 <h2>{% if signup %}创建账户{% else %}登录晴知{% endif %}</h2>
-<form method="post">{% csrf_token %}{{ form.as_p }}
+<form method="post" id="auth-form">{% csrf_token %}{{ form.as_p }}
+{% if not signup %}<p>用户名区分大小写。密码会保留首尾空格，请检查输入法和大小写锁定。</p>{% endif %}
+<button type="button" id="show-password" class="btn btn-ghost" aria-pressed="false" hidden>显示密码</button>
 {% if signup %}<button class="btn btn-primary" name="action" value="register">注册</button> <a href="/account/">已有账户，返回登录</a>
 {% else %}<button class="btn btn-primary" name="action" value="login">登录</button> <a href="?register=1">注册新账户</a>{% endif %}</form>
 {% endif %}
@@ -35,4 +37,20 @@
 {% endif %}
 </section>
 </div>
+{% endblock %}
+
+{% block scripts %}
+{% if not user.is_authenticated %}
+<script>
+  const toggle = document.getElementById("show-password");
+  const fields = document.querySelectorAll("#auth-form input[type=password]");
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => {
+    const show = toggle.getAttribute("aria-pressed") === "false";
+    fields.forEach(field => { field.type = show ? "text" : "password"; });
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.textContent = show ? "隐藏密码" : "显示密码";
+  });
+</script>
+{% endif %}
 {% endblock %}

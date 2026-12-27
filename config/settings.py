@@ -44,9 +44,9 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    "core",  # 优先使用本项目的 runserver 默认端口
     "django.contrib.staticfiles",
     "rest_framework",
-    "core",
     "datahub",
     "analytics",
     "forecast",
@@ -118,6 +118,10 @@ CACHES["limits"] = {
     "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
     "LOCATION": "request-limits",
 }
+
+# 同一主机不同端口共享 Cookie，避免与旧版 Django 相互覆盖。
+SESSION_COOKIE_NAME = "airsense_sessionid"
+CSRF_COOKIE_NAME = "airsense_csrftoken"
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},

@@ -4,6 +4,8 @@ from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.cache import caches
 from django.shortcuts import redirect, render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -31,6 +33,8 @@ def notify(profile, name):
         profile.save(update_fields=["messages"])
 
 
+@sensitive_post_parameters("password", "password1", "password2")
+@never_cache
 @require_http_methods(["GET", "POST"])
 def account(request):
     action = request.POST.get("action")
@@ -75,22 +79,25 @@ def account(request):
         return render(
             request, "core/account.html", dict(active="account", profile=profile, groups=AUDIENCES)
         )
-    signup = action == "register" or request.GET.get("register") == "1"
-    form = (
-        UserCreationForm(request.POST or None)
-        if signup
-        else AuthenticationForm(request, data=request.POST or None)
-    )
-    if request.method == "POST":
+    signup = action == "register" or (not action and request.GET.get("register") == "1")
+    data = request.POST if request.method == "POST" else None
+    if data is not None:
         key = f"auth:{request.META.get('REMOTE_ADDR')}"
         cache = caches["limits"]
         cache.add(key, 0, 300)
         if cache.incr(key) > 15:
-            messages.error(request, "尝试次数过多，请稍后再试")
-        elif form.is_valid():
-            user = form.save() if signup else form.get_user()
-            login(request, user)
-            return redirect("/account/")
+            messages.error(request, "登录或注册失败次数过多，请在 5 分钟后重试。")
+            # 模板渲染绑定的表单会触发验证，限流时不要再校验密码。
+            data = None
+    form = UserCreationForm(data) if signup else AuthenticationForm(request, data=data)
+    if data is not None and form.is_valid():
+        try:
+            cache.decr(key)  # 成功请求不占用失败次数
+        except ValueError:
+            pass  # 校验期间计数已到期
+        user = form.save() if signup else form.get_user()
+        login(request, user)
+        return redirect("/account/")
     return render(request, "core/account.html", dict(active="account", form=form, signup=signup))
 
 

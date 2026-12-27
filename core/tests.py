@@ -3,9 +3,11 @@
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django.core.management import get_commands, load_command_class
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -181,6 +183,52 @@ class APISmokeTest(TestCase):
             res = self.client.post(f"/api/{path}/", {"city": "测试市"}, content_type="application/json")
             self.assertEqual(res.status_code, 403)
         self.assertTrue(City.objects.get(name="测试市").is_active)
+
+    def test_default_server_and_independent_cookies(self):
+        command = load_command_class(get_commands()["runserver"], "runserver")
+        self.assertEqual(command.default_port, "8001")
+        self.assertNotEqual(settings.SESSION_COOKIE_NAME, "sessionid")
+        self.assertNotEqual(settings.CSRF_COOKIE_NAME, "csrftoken")
+        self.assertIn(settings.CSRF_COOKIE_NAME, self.client.get("/account/").cookies)
+
+    def test_register_logout_then_login(self):
+        limits = caches["limits"]
+        key = "auth:127.0.0.1"
+        limits.delete(key)
+        self.addCleanup(limits.delete, key)
+        password = " Demo.Pass753! "
+        registration = {
+            "username": "demo-user",
+            "password1": password,
+            "password2": password,
+            "action": "register",
+        }
+        response = self.client.post("/account/?register=1", registration)
+        self.assertRedirects(response, "/account/")
+        self.assertEqual(limits.get(key, 0), 0)
+        self.client.post("/account/", {"action": "logout"})
+        data = {"action": "login", "username": "demo-user", "password": password.strip()}
+        response = self.client.post("/account/", data)
+        self.assertTrue(response.context["form"].has_error("__all__", "invalid_login"))
+        self.assertEqual(limits.get(key), 1)
+        data["password"] = password
+        response = self.client.post("/account/", data, follow=True)
+        self.assertContains(response, "demo-user 的偏好")
+        self.assertEqual(limits.get(key), 1)
+        self.assertIn(settings.SESSION_COOKIE_NAME, self.client.cookies)
+
+    def test_throttled_form_does_not_check_password(self):
+        limits = caches["limits"]
+        key = "auth:127.0.0.1"
+        limits.set(key, 15, 300)
+        self.addCleanup(limits.delete, key)
+        with patch("django.contrib.auth.forms.authenticate") as authenticate:
+            response = self.client.post(
+                "/account/", {"action": "login", "username": "demo-user", "password": "dummy"}
+            )
+            self.assertContains(response, "5 分钟后重试")
+            self.assertFalse(response.context["form"].is_bound)
+            authenticate.assert_not_called()
 
     def test_profile_isolation_and_thresholds(self):
         from django.contrib.auth import get_user_model
