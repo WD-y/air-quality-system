@@ -22,6 +22,8 @@ from analytics.services import (
     overview,
 )
 from assistant import llm
+from assistant import weather as daily_weather
+from assistant.weather import WEATHER_CODE_TEXT
 from datahub.models import City, WeatherRecord
 from datahub.services.open_meteo import fetch_forecast_weather
 from forecast import engine as forecast_engine
@@ -130,6 +132,20 @@ def answer(question, city_name=None, history=None, *, audience="普通市民", s
                 cities = extract_cities(msg["text"], default_city)
                 break
     city = cities[0]
+    previous = _weather_history(history)
+    follow_up = previous and WEATHER_FOLLOW_UP.fullmatch(question)
+    ranking = any(word in question for word in TEMP_RANK_HINTS)
+    if (_weather_only(question) or follow_up) and not (
+        ranking and not re.search("区县|各区|各县|哪个区|哪个县|明天|后天", question)
+    ):
+        try:
+            preferred = default_city if city.name in daily_weather.POINTS else city
+            forecast = daily_weather.lookup(question, preferred, previous)
+        except ValueError as exc:
+            return {"answer": str(exc), "intent": "weather", "chart": None, "engine": "本地数据引擎"}
+        if forecast:
+            return _daily_answer(question, forecast, history, stream)
+
     intent = detect_intent(question)
     duration = re.search(r"(\d{1,3})\s*天", question)
     if duration or len(cities) > 1 and any(x in question for x in ("对比", "比较", "趋势")):
@@ -138,11 +154,11 @@ def answer(question, city_name=None, history=None, *, audience="普通市民", s
     if "明天" in question and intent == "advice":
         intent = "forecast"
     rank_text, rank_chart = "", None
-    if any(word in question for word in TEMP_RANK_HINTS):
+    if ranking:
         rank_text, rank_chart = _temperature_rank_answer(question)
         intent = "status"
 
-    # 本地库没有该地点时，转为联网检索，避免硬拿默认城市的数据冒充
+    # 不用默认城市的数据回答未识别的地点。
     unmatched = ""
     if intent in {"status", "forecast", "advice", "cause", "compare"}:
         unmatched = _unmatched_place(question, cities)
@@ -451,37 +467,6 @@ SYSTEM_PROMPT = (
 )
 
 
-WEATHER_CODE_TEXT = {
-    0: "晴",
-    1: "晴间多云",
-    2: "多云",
-    3: "阴",
-    45: "雾",
-    48: "雾凇",
-    51: "毛毛雨",
-    53: "毛毛雨",
-    55: "毛毛雨",
-    56: "冻毛毛雨",
-    57: "冻毛毛雨",
-    61: "小雨",
-    63: "中雨",
-    65: "大雨",
-    66: "冻雨",
-    67: "冻雨",
-    71: "小雪",
-    73: "中雪",
-    75: "大雪",
-    77: "米雪",
-    80: "阵雨",
-    81: "阵雨",
-    82: "强阵雨",
-    85: "阵雪",
-    86: "阵雪",
-    95: "雷阵雨",
-    96: "雷阵雨伴冰雹",
-    99: "雷阵雨伴冰雹",
-}
-
 FORECAST_HINTS = (
     "明天",
     "后天",
@@ -529,6 +514,57 @@ WEATHER_FOCUS = (
     "体感",
 )
 AIR_FOCUS = ("空气", "AQI", "aqi", "污染", "雾霾", "PM2.5", "pm2.5", "PM10", "pm10")
+
+
+WEATHER_FOLLOW_UP = re.compile(
+    r"(?:那|那么|再看|换成)?(?:[\u4e00-\u9fff]{1,10}[区县旗市]|明天|后天|今天|各区县)(?:呢|怎么样)?[？?。]?"
+)
+
+
+def _weather_history(history):
+    previous = []
+    for msg in reversed(history or []):
+        if msg.get("role") != "user":
+            continue
+        text = msg["text"].strip()
+        if _weather_only(text):
+            return [text, *reversed(previous)]
+        if not WEATHER_FOLLOW_UP.fullmatch(text):
+            break
+        previous.append(text)
+    return []
+
+
+def _daily_answer(question, forecast, history, stream):
+    summary, details = daily_weather.describe(forecast)
+    payload = {
+        "intent": "weather",
+        "city": forecast["city"],
+        "weather": forecast,
+        "chart": None,
+        "answer": summary,
+        "engine": "本地数据引擎",
+        "suggestions": ["哪个区县最冷？", "后天各区县天气怎么样？", "当前空气质量怎么样？"],
+    }
+    if llm.is_configured():
+        messages = _messages(question, details, history)
+        messages[0]["content"] += (
+            "\n本次为北京时间自然日天气查询。仅依据本轮 Open-Meteo 参考点数据，用一两句话"
+            "点出具体区县的温差或降水特点，单个地点就只回答该地点。下方自动展示明细，勿重复列出。"
+            "不得引用历史预报、城市 AQI、未提供的现象或气象台公告。"
+        )
+        if stream:
+            payload.update(prompt=messages, engine=llm.model_name())
+            return payload
+        try:
+            reply = llm.chat(messages)
+            if reply:
+                payload.update(answer=reply, engine=llm.model_name())
+        except llm.LLMError:
+            logger.warning("在线天气解读暂不可用，使用参考点预报")
+    if not stream:
+        payload["answer"] += "\n" + details
+    return payload
 
 
 def _weather_only(question: str) -> bool:

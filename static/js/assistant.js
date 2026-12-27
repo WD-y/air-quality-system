@@ -34,7 +34,7 @@
         messages: [],
         chats: [],
         activeId: "",
-        suggestions: ["对比北京、上海、广州近30天的空气质量", "明天适合跑步吗", "各城市空气质量排名", "AQI 等级怎么划分？"],
+        suggestions: ["明天各区县天气怎么样？", "对比北京、上海、广州近30天的空气质量", "明天适合跑步吗", "各城市空气质量排名", "AQI 等级怎么划分？"],
       };
     },
     computed: {
@@ -206,7 +206,7 @@
             }
           }else result=await response.json();
           if(!response.ok||!result)throw new Error(result?.detail||"请求中断");
-          Object.assign(bot,{text:result.answer,chart:result.chart,engine:result.engine});
+          Object.assign(bot,{text:result.answer,chart:result.chart,engine:result.engine,weather:result.weather});
           if(result.suggestions?.length)this.suggestions=result.suggestions;
         }catch(e){bot.text="回答失败："+e.message}
         finally{
@@ -217,7 +217,13 @@
       scrollBottom() {
         this.$nextTick(() => {
           const body = this.$refs.chatBody;
-          if (body) body.scrollTop = body.scrollHeight;
+          if (!body) return;
+          const last = body.lastElementChild;
+          if (last?.querySelector(".district-weather") && last.offsetHeight > body.clientHeight - 28) {
+            body.scrollTop += last.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+          } else {
+            body.scrollTop = body.scrollHeight;
+          }
         });
       },
       renderCharts() {

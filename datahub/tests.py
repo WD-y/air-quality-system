@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from django.utils import timezone
 
+from datahub.bootstrap import ensure_cities
 from datahub.models import AirQualityRecord, City, WeatherRecord
 from datahub.services.importer import import_all, import_city
 from datahub.services.public_data import crawl, import_day, parse_daily
@@ -67,3 +68,9 @@ class PublicDataTests(TestCase):
         request.return_value = {"hourly": {"time": ["2025-01-01T00:00"], "wind_speed_10m": [3]}}
         fetch_weather(self.city, 1)
         self.assertEqual(request.call_args.args[1]["wind_speed_unit"], "ms")
+
+    def test_added_city_keeps_existing_local_id(self):
+        original = City.objects.create(name="宜宾", code="loc-yb", latitude=28.76, longitude=104.64)
+        ensure_cities()
+        self.assertEqual(City.objects.get(name="宜宾").pk, original.pk)
+        self.assertTrue(City.objects.filter(name="南充").exists())

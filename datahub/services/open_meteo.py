@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import requests
@@ -139,7 +140,9 @@ def fetch_weather(city, days: int) -> list[dict]:
         for source_field, target_field in WEATHER_FIELD_MAP.items():
             series = payload["hourly"].get(source_field) or []
             value = series[index] if index < len(series) else None
-            row[target_field] = _parse(value, int if target_field == "weather_code" else float)
+            row[target_field] = _parse(
+                value, int if target_field == "weather_code" else float
+            )
         if any(row[key] is not None for key in WEATHER_FIELD_MAP.values()):
             rows.append(row)
     if not rows:
@@ -148,7 +151,9 @@ def fetch_weather(city, days: int) -> list[dict]:
     return rows
 
 
-def fetch_forecast_weather(city, hours: int = 48, timeout: float | None = None) -> list[dict]:
+def fetch_forecast_weather(
+    city, hours: int = 48, timeout: float | None = None
+) -> list[dict]:
     """获取未来逐小时气象预报，用于预测模块的特征输入与问答天气播报。"""
     payload = _request(
         settings.DATA_SOURCE["weather_url"],
@@ -173,8 +178,65 @@ def fetch_forecast_weather(city, hours: int = 48, timeout: float | None = None) 
         for source_field, target_field in WEATHER_FIELD_MAP.items():
             series = payload["hourly"].get(source_field) or []
             value = series[index] if index < len(series) else None
-            row[target_field] = _parse(value, int if target_field == "weather_code" else float)
+            row[target_field] = _parse(
+                value, int if target_field == "weather_code" else float
+            )
         rows.append(row)
         if len(rows) >= hours:
             break
     return rows
+
+
+def fetch_daily_weather(points: dict, day: date, timeout=8) -> dict:
+    """按北京时间取单日多坐标预报。缺失点不借用相邻地点的数据。"""
+    if not points:
+        return {}
+    names = list(points)
+    response = requests.get(
+        settings.DATA_SOURCE["weather_url"],
+        params={
+            "latitude": ",".join(str(lat) for lat, _ in points.values()),
+            "longitude": ",".join(str(lon) for _, lon in points.values()),
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "timezone": "Asia/Shanghai",
+            "daily": "weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum,wind_speed_10m_max",
+            "wind_speed_unit": "ms",
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    records = payload if isinstance(payload, list) else [payload]
+    result = {}
+
+    def value(daily, field):
+        series = daily.get(field)
+        number = _parse(series[0]) if isinstance(series, list) and series else None
+        return number if number is not None and isfinite(number) else None
+
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            continue
+        # Open-Meteo 的首个位置通常省略 location_id，后续位置按编号配对。
+        pos = record.get("location_id", index if len(records) == len(names) else None)
+        daily = record.get("daily") or {}
+        if not isinstance(pos, int) or not 0 <= pos < len(names):
+            continue
+        if not isinstance(daily, dict) or daily.get("time") != [day.isoformat()]:
+            continue
+
+        low, high = (
+            value(daily, "temperature_2m_min"),
+            value(daily, "temperature_2m_max"),
+        )
+        if low is None or high is None or low > high:
+            continue
+        result[names[pos]] = {
+            "low": low,
+            "high": high,
+            "code": value(daily, "weather_code"),
+            "rain": value(daily, "precipitation_sum"),
+            "wind": value(daily, "wind_speed_10m_max"),
+        }
+    return result

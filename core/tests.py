@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from django.conf import settings
 from django.core.cache import cache
 from django.template.loader import render_to_string
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from analytics.aqi import compute_aqi
@@ -15,6 +15,7 @@ from core.templatetags.assets import asset
 from datahub.models import AirQualityRecord, City, WeatherRecord
 
 
+@override_settings(LLM_API_KEY="")
 class APISmokeTest(TestCase):
     @classmethod
     def setUpTestData(cls):

@@ -53,6 +53,24 @@
           <span class="msg-avatar">{{ msg.role === 'user' ? 'YOU' : 'AI' }}</span>
           <div class="msg-bubble">
             <div class="msg-text" v-html="markdown(msg.text)"></div>
+            <section v-if="msg.weather?.rows?.length" class="district-weather">
+              <h3>{{ msg.weather.city }} · {{ msg.weather.label }}{{ msg.weather.districts ? "区县" : "" }}天气</h3>
+              <div class="weather-date">{{ msg.weather.day }} · 北京时间全天</div>
+              <div class="weather-table">
+                <table aria-label="各地点单日天气预报">
+                  <thead><tr><th>地点</th><th>天气</th><th>气温 °C</th><th>降水 mm</th><th>最大风速 m/s</th></tr></thead>
+                  <tbody>
+                    <tr v-for="r in msg.weather.rows" :key="r.name">
+                      <th scope="row">{{ r.name }}</th><td>{{ r.sky }}</td>
+                      <td><span>{{ r.low }}</span> ~ <b>{{ r.high }}</b></td>
+                      <td>{{ r.rain ?? "—" }}</td><td>{{ r.wind ?? "—" }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-if="msg.weather.missing?.length">暂缺预报的地点有{{ msg.weather.missing.join("、") }}。</p>
+              <small><a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo ↗</a> · 各地点参考坐标的模型预报，局地天气可能不同。</small>
+            </section>
             <div v-if="msg.chart" class="msg-chart" :data-chart-index="index"></div>
             <div v-if="msg.engine || msg.time" class="msg-meta">
               <span v-if="msg.engine" class="msg-engine">{{ msg.engine }}</span>

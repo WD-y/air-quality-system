@@ -97,7 +97,11 @@ def all_cities() -> list[dict]:
 def ensure_cities() -> int:
     """写入默认城市与全国地级市，已存在则跳过，返回新增数量。"""
     created = 0
+    # 手动接入的同名城市使用坐标编码，保留其现有监测记录。
+    existing = set(City.objects.values_list("name", flat=True))
     for item in all_cities():
+        if item["name"] in existing:
+            continue
         _, is_created = City.objects.get_or_create(code=item["code"], defaults=item)
         created += int(is_created)
     return created

@@ -71,3 +71,25 @@
 .msg-meta{margin-top:8px;display:flex;align-items:center;gap:10px;font-size:11px;opacity:.8}
 @media(max-width:760px){.msg-bubble:has(.msg-chart){width:88%}.chat-sessions{margin-bottom:14px}.suggestions{flex-wrap:wrap}.msg{min-width:0}.card-title{font-size:15px}.chat-input{padding:10px}.chat-body{padding:10px}}
 
+/* 区县预报保留每个点的原始数值，窄屏可横向查看风速。 */
+.msg:has(.district-weather){width:min(680px,100%);max-width:100%}
+.msg-bubble:has(.district-weather){flex:1;min-width:0}
+.district-weather{margin-top:12px;white-space:normal;font-variant-numeric:tabular-nums}
+.district-weather h3{margin:0;color:var(--navy);font-size:16px}
+.district-weather .weather-date,.district-weather small{color:var(--muted);font-size:12px}
+.weather-table{overflow:auto;margin:8px 0;border:1px solid var(--line);border-radius:9px}
+.weather-table table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.45;white-space:nowrap}
+.weather-table th,.weather-table td{padding:3px 9px;text-align:right}
+.weather-table th:first-child,.weather-table tr>:nth-child(2){text-align:left}
+.weather-table thead{background:var(--blue-soft);color:var(--blue)}
+.weather-table tbody tr+tr{border-top:1px solid var(--line)}
+.weather-table tbody tr:hover{background:var(--bg-alt)}
+.weather-table td span{color:#2769ad}.weather-table td b{color:#ad501f;font-weight:600}
+@media(max-width:600px){
+  .chat-body{flex:none}
+  .msg:has(.district-weather){gap:0}
+  .msg:has(.district-weather) .msg-avatar{display:none}
+  .msg-bubble:has(.district-weather){padding:10px}
+  .weather-table th,.weather-table td{padding:5px}
+  .weather-table table{font-size:12px}
+}
